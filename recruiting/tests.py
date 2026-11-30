@@ -22,7 +22,9 @@ from .integrations.workua import (
 from .models import (
     Application,
     ApplicationEvent,
+    BoardTemplate,
     Candidate,
+    CustomStage,
     Company,
     Vacancy,
     WorkUaSyncState,
@@ -433,7 +435,7 @@ class ViewTests(BaseTestCase):
 
         response = self.client.post(
             reverse("recruiting:application_stage", args=[application.pk]),
-            {"stage": Application.Stage.HIRED, "next": "https://evil.example/"},
+            {"stage": Application.Stage.HIRED, "comment": "Вийшов у понеділок", "next": "https://evil.example/"},
         )
         self.assertRedirects(response, application.get_absolute_url())
         application.refresh_from_db()
@@ -499,7 +501,7 @@ class ViewTests(BaseTestCase):
         application.refresh_from_db()
         self.assertEqual(application.stage, Application.Stage.NEW)
 
-        self.client.post(url, {"stage": "interview", "interview_at": "2026-11-25T10:30"})
+        self.client.post(url, {"stage": "interview", "interview_at": "2026-11-25T10:30", "comment": "Прийде з паспортом"})
         application.refresh_from_db()
         self.assertEqual(application.stage, Application.Stage.INTERVIEW)
         self.assertIsNotNone(application.interview_at)
@@ -919,7 +921,7 @@ class RolesTests(BaseTestCase):
         self.client.post(reverse("recruiting:vacancy_add_candidate", args=[self.vacancy.pk]),
                          {"channel": "sourced", "full_name": "Олена", "phone": "0501112233", "source": "manual"})
         application = self.vacancy.applications.get()
-        self.client.post(reverse("recruiting:application_stage", args=[application.pk]), {"stage": "thinking"})
+        self.client.post(reverse("recruiting:application_stage", args=[application.pk]), {"stage": "thinking", "comment": "Думає до завтра"})
         self.client.post(reverse("recruiting:candidate_edit", args=[application.candidate.pk]),
                          {"full_name": "Олена Коваль", "phone": "0501112233", "source": "manual"})
         application.refresh_from_db()
@@ -1214,8 +1216,8 @@ class BoardTests(BaseTestCase):
         response = self.client.get(self.url, {"view": "board", "channel": "response"})
         self.assertEqual(response.status_code, 200)
         columns = response.context["columns"]
-        self.assertEqual([c["value"] for c in columns], list(Application.Stage.values))
-        by_stage = {c["value"]: [a.candidate.full_name for a in c["items"]] for c in columns}
+        self.assertEqual([c["stage"].key for c in columns], list(Application.Stage.values))
+        by_stage = {c["stage"].key: [a.candidate.full_name for a in c["items"]] for c in columns}
         self.assertEqual(by_stage["new"], ["Анна Нова"])
         self.assertEqual(by_stage["thinking"], ["Іван Думає"])
         self.assertEqual(by_stage["rejected_by_us"], ["Ольга Відмова"])  # на дошці видно й закриті статуси
@@ -1239,7 +1241,8 @@ class BoardTests(BaseTestCase):
         self.assertEqual(names, ["Іван Думає"])
 
     def test_drag_changes_stage_and_records_history(self):
-        response = self.client.post(self.stage_url(self.anna), {"stage": "no_answer"}, HTTP_X_REQUESTED_WITH="fetch")
+        response = self.client.post(self.stage_url(self.anna), {"stage": "no_answer", "comment": "Не бере слухавку"},
+                                    HTTP_X_REQUESTED_WITH="fetch")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["stage"], "no_answer")
         self.anna.refresh_from_db()
@@ -1256,7 +1259,8 @@ class BoardTests(BaseTestCase):
         self.ivan.refresh_from_db()
         self.assertEqual(self.ivan.stage, Application.Stage.THINKING)
 
-        response = self.client.post(self.stage_url(self.ivan), {"stage": "interview", "interview_at": "2026-12-03T10:30"},
+        response = self.client.post(self.stage_url(self.ivan), {"stage": "interview", "interview_at": "2026-12-03T10:30",
+                                                         "comment": "Погодився прийти"},
                                     HTTP_X_REQUESTED_WITH="fetch")
         data = response.json()
         self.assertTrue(data["ok"])
@@ -1370,3 +1374,198 @@ class WorkUaListingTests(BaseTestCase):
         self.assertIs(self.vacancy.workua_active, False)
         self.assertEqual(self.vacancy.workua_expires_on, self.days(-1))
         self.assertEqual(self.vacancy.workua_listing.state, "inactive")
+
+
+class CustomColumnsTests(BaseTestCase):
+    """Власні колонки дошки та збережені вигляди (порядок колонок), які застосовуються до вакансій."""
+
+    def setUp(self):
+        from . import stages
+
+        stages.clear_cache()
+        self.addCleanup(stages.clear_cache)  # тест відкочує базу без сигналів — не лишаємо колонок у кеші
+        self.client.force_login(self.user)
+        self.other = Vacancy.objects.create(company=self.company, title="Пекар")
+        self.app, _ = attach_candidate(self.vacancy, Candidate.objects.create(full_name="Анна", phone="0501112233"))
+
+    def add_column(self, name, kind="working", color="teal"):
+        response = self.client.post(reverse("recruiting:stage_create"), {"name": name, "kind": kind, "color": color},
+                                    HTTP_X_REQUESTED_WITH="fetch")
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()["key"]
+
+    def board(self, vacancy):
+        response = self.client.get(vacancy.get_absolute_url(), {"view": "board", "channel": "all"})
+        return [(c["stage"].key, c["extra"]) for c in response.context["columns"]]
+
+    def save_view(self, vacancy, columns, **extra):
+        data = {"columns": columns, "save_as": "new", "name": "Лінійний персонал", **extra}
+        return self.client.post(reverse("recruiting:board_settings", args=[vacancy.pk]), data, follow=True)
+
+    def test_custom_column_is_a_real_status(self):
+        key = self.add_column("Відправили резюме клієнту")
+        from .stages import all_stages, get_stage
+
+        self.assertIn(key, [s.key for s in all_stages()])
+        self.assertEqual(get_stage(key).label, "Відправили резюме клієнту")
+        self.assertIn(key, [k for k, _ in self.board(self.vacancy)])  # без вигляду — усі статуси, і власні теж
+        response = self.client.post(reverse("recruiting:application_stage", args=[self.app.pk]),
+                                    {"stage": key, "comment": "Надіслали HR"}, HTTP_X_REQUESTED_WITH="fetch")
+        self.assertEqual(response.json()["label"], "Відправили резюме клієнту")
+        page = self.client.get(self.app.get_absolute_url())
+        self.assertContains(page, "Відправили резюме клієнту")
+        self.assertContains(page, "stage-c-teal")
+        self.app.refresh_from_db()
+        self.assertTrue(self.app.is_active)
+
+    def test_duplicate_or_builtin_name_rejected(self):
+        self.add_column("Медогляд")
+        for name in ("медогляд", "Думає"):
+            response = self.client.post(reverse("recruiting:stage_create"), {"name": name, "kind": "working", "color": "red"},
+                                        HTTP_X_REQUESTED_WITH="fetch")
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("вже є", response.json()["error"])
+
+    def test_saved_view_order_and_apply_to_other_vacancies(self):
+        key = self.add_column("Медогляд", kind="interview")
+        response = self.save_view(self.vacancy, ["new", key, "interview", "hired"], apply_to=[self.other.pk])
+        self.assertContains(response, "Вигляд «Лінійний персонал» збережено і застосовано ще до 1 вакансії")
+        template = BoardTemplate.objects.get(name="Лінійний персонал")
+        self.vacancy.refresh_from_db()
+        self.other.refresh_from_db()
+        self.assertEqual((self.vacancy.board_template, self.other.board_template), (template, template))
+        self.assertEqual(self.board(self.other), [("new", False), (key, False), ("interview", False), ("hired", False)])
+
+        # Кандидат зі статусом поза виглядом не губиться — його колонка з'являється в кінці.
+        change_stage(self.app, Application.Stage.THINKING, comment="думає")
+        self.assertEqual(self.board(self.vacancy)[-1], ("thinking", True))
+
+        # Оновлення наявного вигляду змінює його для всіх вакансій.
+        self.client.post(reverse("recruiting:board_settings", args=[self.vacancy.pk]),
+                         {"columns": ["hired", "new"], "save_as": "update", "template_id": template.pk})
+        self.assertEqual(self.board(self.other), [("hired", False), ("new", False)])
+
+    def test_view_validation(self):
+        self.save_view(self.vacancy, ["new"])
+        response = self.save_view(self.vacancy, ["new"])  # та сама назва
+        self.assertContains(response, "уже є")
+        response = self.save_view(self.vacancy, [], name="Порожній")
+        self.assertContains(response, "хоча б одну колонку")
+        self.assertEqual(BoardTemplate.objects.count(), 1)
+
+    def test_choose_view_on_board_and_reset(self):
+        self.save_view(self.other, ["new", "hired"])
+        template = BoardTemplate.objects.get()
+        url = reverse("recruiting:vacancy_board_template", args=[self.vacancy.pk])
+        self.client.post(url, {"template": template.pk})
+        self.vacancy.refresh_from_db()
+        self.assertEqual(self.vacancy.board_template, template)
+        self.client.post(url, {"template": ""})
+        self.vacancy.refresh_from_db()
+        self.assertIsNone(self.vacancy.board_template)
+
+    def test_delete_column_only_when_empty(self):
+        key = self.add_column("Медогляд")
+        stage = CustomStage.objects.get()
+        self.save_view(self.vacancy, ["new", key])
+        change_stage(self.app, key, comment="на медогляді")
+        response = self.client.post(reverse("recruiting:stage_delete", args=[stage.pk]), follow=True)
+        self.assertContains(response, "є кандидати (1)")
+        self.assertTrue(CustomStage.objects.exists())
+        change_stage(self.app, Application.Stage.NEW, comment="назад")
+        self.client.post(reverse("recruiting:stage_delete", args=[stage.pk]))
+        self.assertFalse(CustomStage.objects.exists())
+        self.assertEqual(BoardTemplate.objects.get().columns, ["new"])  # прибрано з виглядів
+
+    def test_rename_column(self):
+        self.add_column("Медогляд")
+        stage = CustomStage.objects.get()
+        self.client.post(reverse("recruiting:stage_update", args=[stage.pk]), {"name": "Проходить медогляд", "kind": "working", "color": "red"})
+        stage.refresh_from_db()
+        self.assertEqual((stage.name, stage.color), ("Проходить медогляд", "red"))
+
+    def test_delete_view_falls_back_to_all_statuses(self):
+        self.save_view(self.vacancy, ["new"])
+        self.client.post(reverse("recruiting:board_template_delete", args=[BoardTemplate.objects.get().pk]))
+        self.vacancy.refresh_from_db()
+        self.assertIsNone(self.vacancy.board_template)
+        self.assertEqual(len(self.board(self.vacancy)), len(Application.Stage.values))
+
+    def test_dashboard_counts_custom_columns_by_funnel_stage(self):
+        key = self.add_column("Оформлення документів", kind="hired")
+        change_stage(self.app, key, comment="оформлюється")
+        response = self.client.get(reverse("recruiting:dashboard"))
+        row = next(r for r in response.context["data"].rows if r.vacancy == self.vacancy)
+        self.assertEqual(row.hired, 1)
+        self.assertEqual(response.context["data"].kpis["hired_30d"], 1)
+
+    def test_settings_page_and_permissions(self):
+        self.add_column("Медогляд")
+        response = self.client.get(reverse("recruiting:board_settings", args=[self.vacancy.pk]))
+        self.assertContains(response, "Медогляд")
+        self.assertContains(response, "Нова колонка")
+        from django.contrib.auth.models import Permission
+
+        viewer = get_user_model().objects.create_user("viewer", password="x-12345-word")
+        viewer.user_permissions.add(*Permission.objects.filter(codename__in=["view_vacancy", "view_application"]))
+        self.client.force_login(viewer)
+        self.assertEqual(self.client.get(reverse("recruiting:board_settings", args=[self.vacancy.pk])).status_code, 403)
+        self.assertEqual(self.client.post(reverse("recruiting:stage_create"), {"name": "X"}).status_code, 403)
+        self.assertNotContains(self.client.get(self.vacancy.get_absolute_url(), {"view": "board"}), "Налаштувати колонки")
+
+    def test_csv_import_and_transfer_know_custom_columns(self):
+        key = self.add_column("Медогляд")
+        self.assertEqual(map_status("медогляд"), key)
+        self.save_view(self.vacancy, ["new", key])
+        change_stage(self.app, key, comment="на медогляді")
+        from .transfer import export_data, import_data
+
+        content = export_data()
+        Application.objects.all().delete()
+        CustomStage.objects.all().delete()
+        BoardTemplate.objects.all().delete()
+        import_data(content)
+        self.assertEqual(Application.objects.get().stage, key)
+        self.assertEqual(CustomStage.objects.get().key, key)
+        self.assertEqual(Vacancy.objects.get(pk=self.vacancy.pk).board_template.columns, ["new", key])
+
+
+class MandatoryCommentTests(BaseTestCase):
+    """Зміна статусу кандидата — лише з коментарем."""
+
+    def setUp(self):
+        self.client.force_login(self.user)
+        self.app, _ = attach_candidate(self.vacancy, Candidate.objects.create(full_name="Анна", phone="0501112233"))
+        self.url = reverse("recruiting:application_stage", args=[self.app.pk])
+
+    def test_form_without_comment_is_rejected(self):
+        response = self.client.post(self.url, {"stage": "thinking"})
+        self.assertRedirects(response, self.app.get_absolute_url() + "?stage=thinking#status", fetch_redirect_response=False)
+        self.app.refresh_from_db()
+        self.assertEqual(self.app.stage, Application.Stage.NEW)
+        self.assertContains(self.client.get(response["Location"]), "Додайте коментар до зміни статусу")
+
+    def test_blank_comment_is_rejected(self):
+        response = self.client.post(self.url, {"stage": "thinking", "comment": "   "}, HTTP_X_REQUESTED_WITH="fetch")
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(response.json()["need_comment"])
+
+    def test_comment_goes_to_history(self):
+        self.client.post(self.url, {"stage": "thinking", "comment": "Подумає до п'ятниці"})
+        self.app.refresh_from_db()
+        self.assertEqual(self.app.stage, Application.Stage.THINKING)
+        self.assertEqual(self.app.events.filter(kind="stage").get().text, "Подумає до п'ятниці")
+
+    def test_same_status_needs_no_comment(self):
+        response = self.client.post(self.url, {"stage": "new"})
+        self.assertEqual(response.status_code, 302)
+        self.assertNotIn("stage=new#status", response["Location"])
+
+    def test_pages_ask_for_comment(self):
+        page = self.client.get(self.app.get_absolute_url())
+        self.assertContains(page, 'id="stage-dialog"')
+        self.assertContains(page, "data-stage-quick")
+        self.assertContains(page, "js/stage_dialog.js")
+        listing = self.client.get(self.vacancy.get_absolute_url(), {"view": "list", "channel": "all"})
+        self.assertContains(listing, "data-stage-change")
+        self.assertContains(listing, 'id="stage-dialog"')

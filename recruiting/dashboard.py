@@ -9,17 +9,14 @@ from django.db.models import Count, Q
 from django.utils import timezone
 
 from .models import Application, Vacancy
+from .stages import KIND_LABELS, KIND_ORDER, keys_of_kind
 
 S = Application.Stage
 
-# Етапи воронки на дашборді (згруповані статуси) — у порядку руху кандидата.
-PIPELINE = [
-    ("to_call", "Зателефонувати", [S.NEW]),
-    ("working", "У роботі", [S.NO_ANSWER, S.VIBER, S.CALLBACK, S.THINKING, S.NO_SHOW]),
-    ("interview", "Співбесіди", [S.INTERVIEW, S.PASSED]),
-    ("hired", "Вийшли на роботу", [S.HIRED]),
-    ("dropped", "Відмови та резерв", [S.REJECTED_BY_US, S.REJECTED_BY_CANDIDATE, S.RESERVE]),
-]
+
+def pipeline() -> list[tuple[str, str, list[str]]]:
+    """Етапи воронки на дашборді (згруповані статуси, разом із власними) — у порядку руху кандидата."""
+    return [(kind, KIND_LABELS[kind], keys_of_kind(kind)) for kind in KIND_ORDER]
 
 
 @dataclass
@@ -47,7 +44,7 @@ class VacancyRow:
                 "count": self.counts[key],
                 "share": round(100 * self.counts[key] / self.total) if self.total else 0,
             }
-            for key, label, _ in PIPELINE
+            for key, label, _ in pipeline()
         ]
 
     @property
@@ -73,7 +70,7 @@ def build_dashboard(*, include_paused: bool = False, recruiter=None) -> Dashboar
 
     now = timezone.now()
     annotations = {
-        key: Count("applications", filter=Q(applications__stage__in=stages)) for key, _, stages in PIPELINE
+        key: Count("applications", filter=Q(applications__stage__in=stages)) for key, _, stages in pipeline()
     }
     vacancies = vacancies.annotate(
         total=Count("applications"),
@@ -87,7 +84,7 @@ def build_dashboard(*, include_paused: bool = False, recruiter=None) -> Dashboar
     rows = [
         VacancyRow(
             vacancy=v,
-            counts={key: getattr(v, key) for key, _, _ in PIPELINE},
+            counts={key: getattr(v, key) for key in KIND_ORDER},
             total=v.total,
             upcoming_interviews=v.upcoming,
         )
@@ -138,7 +135,7 @@ def build_dashboard(*, include_paused: bool = False, recruiter=None) -> Dashboar
     for entry in companies.values():
         entry["open_count"] = sum(1 for v in entry["vacancies"] if v["status"] == Vacancy.Status.OPEN)
 
-    hired_recently = Application.objects.filter(stage=S.HIRED, stage_changed_at__gte=now - timedelta(days=30))
+    hired_recently = Application.objects.filter(stage__in=keys_of_kind("hired"), stage_changed_at__gte=now - timedelta(days=30))
     if recruiter is not None:
         hired_recently = hired_recently.filter(vacancy__recruiter=recruiter)
 

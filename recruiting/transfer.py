@@ -19,7 +19,7 @@ from django.core.management import call_command
 from django.db import transaction
 from django.utils import timezone
 
-from .models import Application, ApplicationEvent, Candidate, Company, Vacancy
+from .models import Application, ApplicationEvent, BoardTemplate, Candidate, Company, CustomStage, Vacancy
 from .roles import ensure_roles
 
 logger = logging.getLogger(__name__)
@@ -29,7 +29,7 @@ VERSION = 1
 MAX_SIZE = 50 * 1024 * 1024
 
 # Дані CRM у порядку, в якому їх можна видаляти (спершу ті, що посилаються на інші).
-CRM_MODELS = [ApplicationEvent, Application, Candidate, Vacancy, Company]
+CRM_MODELS = [ApplicationEvent, Application, Candidate, Vacancy, Company, BoardTemplate, CustomStage]
 
 
 class TransferError(ValueError):

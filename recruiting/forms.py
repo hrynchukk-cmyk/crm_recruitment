@@ -5,7 +5,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator, validate_email
 from django.utils import timezone
 
-from .models import Application, Candidate, Company, Vacancy, parse_workua_link
+from .models import Application, Candidate, Company, CustomStage, Vacancy, parse_workua_link
 from .roles import ADMIN, RECRUITER, ROLE_CHOICES, active_admins_count, role_of, set_role
 
 
@@ -269,7 +269,7 @@ class ImportForm(forms.Form):
 
 
 class StageForm(forms.Form):
-    stage = forms.ChoiceField(label="Статус", choices=Application.Stage.choices)
+    stage = forms.ChoiceField(label="Статус")
     interview_at = forms.DateTimeField(
         label="Дата і час співбесіди",
         required=False,
@@ -278,9 +278,15 @@ class StageForm(forms.Form):
     )
     comment = forms.CharField(
         label="Коментар",
-        required=False,
-        widget=forms.Textarea(attrs={"rows": 2, "placeholder": "Коментар (необов'язково), напр. причина відмови"}),
+        required=False,  # обов'язковий лише при зміні статусу — перевіряє application_stage
+        widget=forms.Textarea(attrs={"rows": 2, "placeholder": "Коментар: що сказав кандидат, причина відмови тощо"}),
     )
+
+    def __init__(self, *args, **kwargs):
+        from .stages import choices
+
+        super().__init__(*args, **kwargs)
+        self.fields["stage"].choices = choices()  # вбудовані й власні статуси
 
 
 class NoteForm(forms.Form):
@@ -367,3 +373,25 @@ class TransferImportForm(forms.Form):
         label="Розумію: усі підприємства, вакансії й кандидати в цій CRM буде замінено даними з файлу",
         error_messages={"required": "Поставте позначку, щоб підтвердити заміну даних."},
     )
+
+
+class CustomStageForm(forms.ModelForm):
+    """Нова колонка дошки (власний статус)."""
+
+    class Meta:
+        model = CustomStage
+        fields = ["name", "kind", "color"]
+        labels = {"name": "Назва колонки", "kind": "Етап воронки", "color": "Колір"}
+        help_texts = {"kind": "Куди рахувати кандидатів з цим статусом на дашборді."}
+        widgets = {"name": forms.TextInput(attrs={"placeholder": "Напр.: Відправили резюме клієнту", "maxlength": 60})}
+
+    def clean_name(self):
+        from .stages import all_stages
+
+        name = " ".join(self.cleaned_data["name"].split())
+        if not name:
+            raise forms.ValidationError("Вкажіть назву колонки.")
+        taken = {s.label.lower() for s in all_stages() if not (self.instance.pk and s.custom_id == self.instance.pk)}
+        if name.lower() in taken:
+            raise forms.ValidationError("Колонка з такою назвою вже є.")
+        return name

@@ -10,6 +10,7 @@ class RecruitingConfig(AppConfig):
     def ready(self):
         # Після кожного migrate (коли дозволи Django вже створені) — оновити права ролі «Рекрутер».
         post_migrate.connect(_sync_roles, sender=self, dispatch_uid="recruiting_sync_roles")
+        from . import stages  # noqa: F401 — підключає скидання кешу власних статусів
 
 
 def _sync_roles(**kwargs):

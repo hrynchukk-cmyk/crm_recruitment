@@ -97,6 +97,15 @@ class Vacancy(models.Model):
         blank=True,
         related_name="vacancies",
     )
+    board_template = models.ForeignKey(
+        "BoardTemplate",
+        verbose_name="вигляд дошки",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="vacancies",
+        help_text="Які колонки показувати на дошці кандидатів. Порожньо — усі статуси.",
+    )
     workua_job_id = models.CharField(
         "ID вакансії на Work.ua",
         max_length=32,
@@ -359,7 +368,8 @@ class Application(models.Model):
     channel = models.CharField(
         "розділ", max_length=20, choices=Channel, default=Channel.SOURCED, db_index=True
     )
-    stage = models.CharField("статус", max_length=30, choices=Stage, default=Stage.NEW, db_index=True)
+    # Вбудовані статуси (Stage) або власні колонки дошки (CustomStage, ключ «c<id>»), тому без фіксованих choices.
+    stage = models.CharField("статус", max_length=30, default=Stage.NEW, db_index=True)
     source = models.CharField(
         "джерело", max_length=20, choices=Candidate.Source, default=Candidate.Source.MANUAL
     )
@@ -404,8 +414,21 @@ class Application(models.Model):
         return reverse("recruiting:application_detail", args=[self.pk])
 
     @property
+    def stage_info(self):
+        from .stages import get_stage
+
+        return get_stage(self.stage)
+
+    @property
+    def stage_label(self) -> str:
+        return self.stage_info.label
+
+    def get_stage_display(self) -> str:  # як у полі з choices, але й для власних статусів
+        return self.stage_label
+
+    @property
     def is_active(self) -> bool:
-        return self.stage in self.ACTIVE_STAGES
+        return self.stage_info.active
 
 
 class ApplicationEvent(models.Model):
@@ -423,8 +446,8 @@ class ApplicationEvent(models.Model):
     author = models.ForeignKey(
         settings.AUTH_USER_MODEL, verbose_name="автор", on_delete=models.SET_NULL, null=True, blank=True
     )
-    from_stage = models.CharField("з", max_length=30, choices=Application.Stage, blank=True)
-    to_stage = models.CharField("на", max_length=30, choices=Application.Stage, blank=True)
+    from_stage = models.CharField("з", max_length=30, blank=True)
+    to_stage = models.CharField("на", max_length=30, blank=True)
     text = models.TextField("текст", blank=True)
     created_at = models.DateTimeField("коли", auto_now_add=True)
 
@@ -435,6 +458,68 @@ class ApplicationEvent(models.Model):
 
     def __str__(self) -> str:
         return f"{self.get_kind_display()} ({self.created_at:%d.%m.%Y %H:%M})"
+
+
+class CustomStage(models.Model):
+    """Власний статус кандидата — колонка дошки, яку додав рекрутер (наприклад, «Відправили резюме клієнту»)."""
+
+    class Kind(models.TextChoices):
+        # Де статус рахується в воронці на дашборді й чи вважається кандидат «у роботі».
+        WORKING = "working", "У роботі"
+        INTERVIEW = "interview", "Співбесіди"
+        HIRED = "hired", "Вийшли на роботу"
+        DROPPED = "dropped", "Відмови та резерв"
+
+    class Color(models.TextChoices):
+        BLUE = "blue", "Синій"
+        TEAL = "teal", "Бірюзовий"
+        GREEN = "green", "Зелений"
+        AMBER = "amber", "Жовтий"
+        ORANGE = "orange", "Помаранчевий"
+        RED = "red", "Червоний"
+        PINK = "pink", "Рожевий"
+        PURPLE = "purple", "Фіолетовий"
+        GREY = "grey", "Сірий"
+
+    name = models.CharField("назва", max_length=60, unique=True)
+    kind = models.CharField("етап воронки", max_length=12, choices=Kind, default=Kind.WORKING)
+    color = models.CharField("колір", max_length=10, choices=Color, default=Color.TEAL)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, verbose_name="хто додав", on_delete=models.SET_NULL, null=True, blank=True
+    )
+    created_at = models.DateTimeField("додано", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "власний статус"
+        verbose_name_plural = "власні статуси (колонки дошки)"
+        ordering = ["pk"]
+
+    def __str__(self) -> str:
+        return self.name
+
+    @property
+    def key(self) -> str:
+        return f"c{self.pk}"
+
+
+class BoardTemplate(models.Model):
+    """Збережений вигляд дошки: які колонки (статуси) показувати і в якому порядку. Застосовується до вакансій."""
+
+    name = models.CharField("назва", max_length=80, unique=True)
+    columns = models.JSONField("колонки", default=list, help_text="Ключі статусів у порядку колонок зліва направо.")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, verbose_name="хто створив", on_delete=models.SET_NULL, null=True, blank=True
+    )
+    created_at = models.DateTimeField("створено", auto_now_add=True)
+    updated_at = models.DateTimeField("оновлено", auto_now=True)
+
+    class Meta:
+        verbose_name = "вигляд дошки"
+        verbose_name_plural = "вигляди дошки"
+        ordering = ["name"]
+
+    def __str__(self) -> str:
+        return self.name
 
 
 class WorkUaSyncState(models.Model):

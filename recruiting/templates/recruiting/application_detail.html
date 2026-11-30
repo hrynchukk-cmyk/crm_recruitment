@@ -1,10 +1,11 @@
 {% extends "base.html" %}
+{% load crm %}
 {% block title %}{{ candidate.full_name }} — CRM рекрутингу{% endblock %}
 {% block content %}
 <div class="page-head">
   <div>
     <a class="muted small" href="{{ application.vacancy.get_absolute_url }}?channel={{ application.channel }}">← {{ application.vacancy.title }}{% if application.vacancy.company %} ({{ application.vacancy.company }}){% endif %} · {{ application.get_channel_display }}</a>
-    <h1>{{ candidate.full_name }} <span class="badge stage-{{ application.stage }}">{{ application.get_stage_display }}</span></h1>
+    <h1>{{ candidate.full_name }} <span class="badge {{ application.stage_info.css }}">{{ application.stage_label }}</span></h1>
   </div>
   <a class="btn" href="{% url 'recruiting:candidate_edit' candidate.pk %}?next={{ request.path|urlencode }}">Редагувати дані</a>
 </div>
@@ -15,7 +16,7 @@
     <dl class="props">
       <dt>Телефон</dt><dd>{% if candidate.phone %}<a class="phone" href="tel:{{ candidate.phone }}">📞 {{ candidate.phone_display }}</a>
         <a class="viber" href="{{ candidate.viber_url }}" title="Відкрити чат з кандидатом у Viber">💬 Відкрити чат у Viber</a>{% else %}—{% endif %}</dd>
-      <dt>Статус</dt><dd><span class="badge stage-{{ application.stage }}">{{ application.get_stage_display }}</span></dd>
+      <dt>Статус</dt><dd><span class="badge {{ application.stage_info.css }}">{{ application.stage_label }}</span></dd>
       <dt>Вік</dt><dd>{{ candidate.age|default:"—" }}</dd>
       <dt>Район</dt><dd>{{ candidate.get_district_display|default:"—" }}</dd>
       <dt>Місто</dt><dd>{{ candidate.city|default:"—" }}</dd>
@@ -38,7 +39,7 @@
     {% if candidate.resume_text %}<h3>Резюме</h3><div class="pre resume">{{ candidate.resume_text }}</div>{% endif %}
     {% if other_applications %}
       <h3>Інші вакансії цього кандидата</h3>
-      <ul>{% for o in other_applications %}<li><a href="{{ o.get_absolute_url }}">{{ o.vacancy.title }}{% if o.vacancy.company %} — {{ o.vacancy.company }}{% endif %}</a> · {{ o.get_stage_display }}</li>{% endfor %}</ul>
+      <ul>{% for o in other_applications %}<li><a href="{{ o.get_absolute_url }}">{{ o.vacancy.title }}{% if o.vacancy.company %} — {{ o.vacancy.company }}{% endif %}</a> · {{ o.stage_label }}</li>{% endfor %}</ul>
     {% endif %}
   </section>
 
@@ -47,15 +48,16 @@
       <h2>Результат дзвінка</h2>
       <div class="quick">
         {% for value, label in quick_stages %}
-          {% if value == 'interview' %}
-            <a class="btn stage-{{ value }}" href="?stage=interview#status">{{ label }}</a>
-          {% else %}
-          <form method="post" action="{% url 'recruiting:application_stage' application.pk %}" class="inline">
+          {% if value == 'interview' and not application.interview_at %}
+            <noscript><a class="btn stage-{{ value }}" href="?stage=interview#status">{{ label }}</a></noscript>
+          {% endif %}
+          <form method="post" action="{% url 'recruiting:application_stage' application.pk %}" class="inline{% if value == 'interview' and not application.interview_at %} js-only{% endif %}"
+                data-stage-quick data-candidate="{{ candidate.full_name }}" data-stage-label="{{ label }}" data-css="stage-{{ value }}"
+                {% if value == 'interview' and not application.interview_at %}data-need-date="1"{% endif %}>
             {% csrf_token %}
             <input type="hidden" name="stage" value="{{ value }}">
             <button class="btn stage-{{ value }}{% if application.stage == value %} current{% endif %}">{{ label }}</button>
           </form>
-          {% endif %}
         {% endfor %}
       </div>
 
@@ -64,7 +66,7 @@
         <div class="field"><label for="{{ stage_form.stage.id_for_label }}">Статус</label>{{ stage_form.stage }}</div>
         <div class="field"><label for="{{ stage_form.interview_at.id_for_label }}">{{ stage_form.interview_at.label }}</label>{{ stage_form.interview_at }}
           <div class="muted small">Для статусу «Запрошено на співбесіду».</div></div>
-        <div class="field">{{ stage_form.comment }}</div>
+        <div class="field"><label for="{{ stage_form.comment.id_for_label }}">Коментар <span class="muted small">— обов'язково, якщо змінюєте статус</span></label>{{ stage_form.comment }}</div>
         <button class="btn primary">Зберегти</button>
       </form>
     </div>
@@ -85,7 +87,7 @@
         <li>
           <div class="muted small">{{ e.created_at|date:"d.m.Y H:i" }} · {% if e.author %}{{ e.author.get_full_name|default:e.author.username }}{% else %}система{% endif %}</div>
           {% if e.kind == "stage" %}
-            <div>{{ e.get_from_stage_display }} → <strong>{{ e.get_to_stage_display }}</strong></div>
+            <div>{{ e.from_stage|stage_label|default:"—" }} → <strong>{{ e.to_stage|stage_label }}</strong></div>
           {% elif e.kind == "created" %}
             <div><strong>Додано на вакансію</strong></div>
           {% endif %}
@@ -107,4 +109,5 @@
     </details>
   </section>
 </div>
+{% if perms.recruiting.change_application %}{% include "recruiting/_stage_dialog.html" %}{% endif %}
 {% endblock %}

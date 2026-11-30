@@ -1,0 +1,22 @@
+{% load static %}
+{# Вікно «Зміна статусу»: коментар обов'язковий, дата — лише для співбесіди. Використовують список, дошка й картка кандидата. #}
+<dialog class="stage-dialog" id="stage-dialog" aria-labelledby="stage-dialog-title">
+  <form method="dialog">
+    <h2 id="stage-dialog-title">Зміна статусу</h2>
+    <p class="stage-dialog-who"><span data-stage-candidate></span> → <span class="badge" data-stage-target></span></p>
+    <div class="field" data-stage-date-field hidden>
+      <label for="stage-dialog-date">Дата і час співбесіди</label>
+      <input type="datetime-local" id="stage-dialog-date">
+    </div>
+    <div class="field">
+      <label for="stage-dialog-comment">Коментар <span class="muted small">— обов'язково</span></label>
+      <textarea id="stage-dialog-comment" rows="3" required maxlength="2000"
+                placeholder="Що сказав кандидат, про що домовились, причина відмови…"></textarea>
+    </div>
+    <div class="actions">
+      <button class="btn primary" value="ok">Зберегти</button>
+      <button class="btn" value="cancel" formnovalidate>Скасувати</button>
+    </div>
+  </form>
+</dialog>
+<script src="{% static 'js/stage_dialog.js' %}" defer></script>
