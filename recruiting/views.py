@@ -10,7 +10,7 @@ from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
-from .dashboard import PIPELINE, build_dashboard
+from .dashboard import build_dashboard
 from .forms import (
     AddCandidateForm,
     CandidateForm,
@@ -18,6 +18,7 @@ from .forms import (
     ImportForm,
     NoteForm,
     NoteInlineForm,
+    CustomStageForm,
     StageForm,
     TeamUserForm,
     TransferImportForm,
@@ -25,9 +26,21 @@ from .forms import (
 )
 from .importer import import_csv
 from .integrations.workua import WorkUaError, get_client, sync_all, sync_one
-from .models import WORKUA_EXPIRING_DAYS, Application, Candidate, Company, Vacancy, workua_expiring_q, workua_inactive_q
+from .models import (
+    WORKUA_EXPIRING_DAYS,
+    Application,
+    BoardTemplate,
+    Candidate,
+    Company,
+    CustomStage,
+    Vacancy,
+    workua_expiring_q,
+    workua_inactive_q,
+)
 from .roles import is_admin, role_label
 from .services import add_note, attach_candidate, change_stage, find_existing_candidate
+from .stages import KIND_LABELS, active_keys, all_stages, board_columns, get_stage, stage_map
+from .stages import is_valid as stage_is_valid
 from .transfer import MAX_SIZE as TRANSFER_MAX_SIZE, TransferError, current_counts, export_data, import_data
 
 VACANCY_VIEWS = ("list", "board")
@@ -135,7 +148,7 @@ def dashboard(request):
             "data": data,
             "include_paused": include_paused,
             "mine": mine,
-            "pipeline": [(key, label) for key, label, _ in PIPELINE],
+            "pipeline": list(KIND_LABELS.items()),
         },
     )
 
@@ -202,7 +215,7 @@ def vacancy_form(request, pk=None):
 @login_required
 @permission_required("recruiting.view_vacancy", raise_exception=True)
 def vacancy_detail(request, pk):
-    vacancy = get_object_or_404(Vacancy.objects.select_related("company", "recruiter"), pk=pk)
+    vacancy = get_object_or_404(Vacancy.objects.select_related("company", "recruiter", "board_template"), pk=pk)
     channel = request.GET.get("channel")
     stage = request.GET.get("stage", "active")
     query = request.GET.get("q", "").strip()
@@ -241,8 +254,9 @@ def vacancy_detail(request, pk):
     channel_tabs.append(("all", "Усі розділи", count(), count(None, [Application.Stage.NEW])))
 
     in_channel = None if channel == "all" else channel
-    stage_tabs = [("active", "Усі в роботі", count(in_channel, Application.ACTIVE_STAGES))]
-    stage_tabs += [(value, label, count(in_channel, [value])) for value, label in Application.Stage.choices]
+    known_stages = all_stages()
+    stage_tabs = [("active", "Усі в роботі", count(in_channel, active_keys()))]
+    stage_tabs += [(s.key, s.label, count(in_channel, [s.key])) for s in known_stages]
     stage_tabs.append(("all", "Усі", count(in_channel)))
 
     applications = all_applications.select_related("candidate")
@@ -257,17 +271,19 @@ def vacancy_detail(request, pk):
 
     columns = []
     if view == "board":
-        # Дошка: колонка на кожен статус у порядку воронки, зверху — ті, кого перемістили останніми.
-        by_stage: dict[str, list] = {value: [] for value in Application.Stage.values}
+        # Дошка: колонки з вигляду вакансії (або всі статуси), зверху — ті, кого перемістили останніми.
+        by_stage: dict[str, list] = {}
         for application in applications.order_by("-stage_changed_at", "-pk"):
             by_stage.setdefault(application.stage, []).append(application)
+        template_keys = vacancy.board_template.columns if vacancy.board_template else None
+        present = [st for (ch, st), n in counts.items() if n and (in_channel is None or ch == in_channel)]
         columns = [
-            {"value": value, "label": label, "items": by_stage[value], "closed": value in Application.CLOSED_STAGES}
-            for value, label in Application.Stage.choices
+            {"stage": info, "items": by_stage.get(info.key, []), "extra": extra}
+            for info, extra in board_columns(template_keys, present)
         ]
     elif stage == "active":
-        applications = applications.filter(stage__in=Application.ACTIVE_STAGES)
-    elif stage in Application.Stage.values:
+        applications = applications.filter(stage__in=active_keys())
+    elif stage in {s.key for s in known_stages}:
         applications = applications.filter(stage=stage)
 
     return render(
@@ -281,10 +297,12 @@ def vacancy_detail(request, pk):
             "stage_tabs": stage_tabs,
             "stage": stage,
             "query": query,
-            "stage_choices": Application.Stage.choices,
+            "stage_choices": [(s.key, s.label) for s in known_stages],
+            "stage_css": {s.key: s.css for s in known_stages},
             "district_labels": dict(Candidate.District.choices),
             "view": view,
             "columns": columns,
+            "board_templates": BoardTemplate.objects.all() if view == "board" else [],
         },
     )
 
@@ -382,7 +400,7 @@ def application_detail(request, pk):
     )
     stage_labels = dict(Application.Stage.choices)
     initial_stage = request.GET.get("stage")
-    if initial_stage not in Application.Stage.values:
+    if not stage_is_valid(initial_stage or ""):
         initial_stage = application.stage
     return render(
         request,
@@ -418,7 +436,8 @@ def application_stage(request, pk):
 
     new_stage = form.cleaned_data["stage"]
     interview_at = form.cleaned_data["interview_at"]
-    comment = form.cleaned_data["comment"]
+    comment = form.cleaned_data["comment"].strip()
+    fix_on_card = reverse("recruiting:application_detail", args=[pk]) + f"?stage={new_stage}#status"
 
     # Запросили на співбесіду без дати — відкриваємо картку, щоб рекрутер її вказав.
     if new_stage == Application.Stage.INTERVIEW and not interview_at and not application.interview_at:
@@ -427,7 +446,15 @@ def application_stage(request, pk):
                 {"ok": False, "error": "Вкажіть дату і час співбесіди.", "need_interview_at": True}, status=400
             )
         messages.info(request, f"{application.candidate}: вкажіть дату і час співбесіди.")
-        return redirect(reverse("recruiting:application_detail", args=[pk]) + "?stage=interview#status")
+        return redirect(fix_on_card)
+
+    # Кожна зміна статусу — з коментарем, щоб в історії було видно, що сталося.
+    if new_stage != application.stage and not comment:
+        error = "Додайте коментар до зміни статусу: що сказав кандидат, чому відмова тощо."
+        if wants_json:
+            return JsonResponse({"ok": False, "error": error, "need_comment": True}, status=400)
+        messages.error(request, f"{application.candidate}: {error}")
+        return redirect(fix_on_card)
 
     if interview_at and interview_at != application.interview_at:
         application.interview_at = interview_at
@@ -601,3 +628,185 @@ def data_transfer_export(request):
     response["Content-Disposition"] = f'attachment; filename="{filename}"'
     response["Cache-Control"] = "no-store"
     return response
+
+
+# --------------------------------------------------------------------------- колонки дошки
+
+
+def _back(request, fallback: str) -> str:
+    return _safe_next(request, fallback)
+
+
+@login_required
+@permission_required("recruiting.change_vacancy", raise_exception=True)
+@require_POST
+def vacancy_board_template(request, pk):
+    """Вибір вигляду дошки (набору колонок) для вакансії."""
+    vacancy = get_object_or_404(Vacancy, pk=pk)
+    template_id = request.POST.get("template") or ""
+    template = get_object_or_404(BoardTemplate, pk=template_id) if template_id.isdigit() else None
+    vacancy.board_template = template
+    vacancy.save(update_fields=["board_template", "updated_at"])
+    messages.success(request, f"Колонки дошки: «{template.name if template else 'усі статуси'}».")
+    return redirect(vacancy.get_absolute_url() + "?view=board")
+
+
+@login_required
+@permission_required("recruiting.change_vacancy", raise_exception=True)
+def board_settings(request, pk):
+    """Налаштування колонок дошки: які статуси показувати, порядок, власні колонки; збереження вигляду."""
+    vacancy = get_object_or_404(Vacancy.objects.select_related("board_template"), pk=pk)
+    templates = list(BoardTemplate.objects.all())
+    editing = vacancy.board_template
+    start_from = request.GET.get("template", "")
+    if start_from == "all":
+        editing = None  # почати з усіх статусів
+    elif start_from.isdigit():
+        editing = next((t for t in templates if t.pk == int(start_from)), editing)
+    by_key = stage_map()
+
+    if request.method == "POST":
+        keys = [k for k in dict.fromkeys(request.POST.getlist("columns")) if k in by_key]
+        mode = request.POST.get("save_as", "new")
+        name = " ".join(request.POST.get("name", "").split())[:80]
+        errors = []
+        if not keys:
+            errors.append("Залиште на дошці хоча б одну колонку.")
+        target = None
+        if mode == "update":
+            target = next((t for t in templates if str(t.pk) == request.POST.get("template_id")), None)
+            if target is None:
+                errors.append("Вигляд, який ви змінювали, не знайдено — збережіть як новий.")
+        else:
+            if not name:
+                errors.append("Вкажіть назву нового вигляду.")
+            elif BoardTemplate.objects.filter(name__iexact=name).exists():
+                errors.append(f"Вигляд «{name}» уже є — виберіть іншу назву або оновіть наявний.")
+        if errors:
+            for error in errors:
+                messages.error(request, error)
+        else:
+            if target is None:
+                target = BoardTemplate.objects.create(name=name, columns=keys, created_by=request.user)
+            else:
+                target.columns = keys
+                target.save(update_fields=["columns", "updated_at"])
+            ids = {vacancy.pk} | {int(v) for v in request.POST.getlist("apply_to") if v.isdigit()}
+            applied = Vacancy.objects.filter(pk__in=ids).update(board_template=target, updated_at=timezone.now())
+            others = applied - 1
+            messages.success(
+                request,
+                f"Вигляд «{target.name}» збережено"
+                + (f" і застосовано ще до {others} " + ("вакансії" if others == 1 else "вакансій") if others > 0 else "")
+                + ".",
+            )
+            return redirect(vacancy.get_absolute_url() + "?view=board")
+        # при помилці показуємо форму з тим порядком, який надіслали
+        order = keys or (editing.columns if editing else [s.key for s in all_stages()])
+    else:
+        order = editing.columns if editing else [s.key for s in all_stages()]
+
+    shown = [by_key[k] for k in dict.fromkeys(order) if k in by_key]
+    hidden = [s for s in all_stages() if s.key not in {x.key for x in shown}]
+    used = dict(
+        Application.objects.filter(stage__in=[s.key for s in all_stages() if s.custom])
+        .values_list("stage").annotate(n=Count("id")).values_list("stage", "n")
+    )
+    rows = [{"stage": s, "shown": True, "used": used.get(s.key, 0)} for s in shown]
+    rows += [{"stage": s, "shown": False, "used": used.get(s.key, 0)} for s in hidden]
+    other_vacancies = (
+        Vacancy.objects.exclude(pk=vacancy.pk)
+        .exclude(status=Vacancy.Status.CLOSED)
+        .select_related("company", "board_template")
+        .order_by("title")
+    )
+    return render(
+        request,
+        "recruiting/board_settings.html",
+        {
+            "vacancy": vacancy,
+            "rows": rows,
+            "templates": templates,
+            "editing": editing,
+            "stage_form": CustomStageForm(),
+            "other_vacancies": other_vacancies,
+            "kind_choices": CustomStage.Kind.choices,
+            "color_choices": CustomStage.Color.choices,
+        },
+    )
+
+
+@login_required
+@permission_required("recruiting.change_vacancy", raise_exception=True)
+@require_POST
+def stage_create(request):
+    """Нова колонка дошки (власний статус). З дошки — через fetch (JSON), без JS — звичайна форма."""
+    form = CustomStageForm(request.POST)
+    wants_json = request.headers.get("X-Requested-With") == "fetch"
+    if form.is_valid():
+        stage = form.save(commit=False)
+        stage.created_by = request.user
+        stage.save()
+        info = get_stage(stage.key)
+        if wants_json:
+            return JsonResponse({"ok": True, "key": info.key, "label": info.label, "css": info.css,
+                                 "kind": info.kind, "kind_label": info.kind_label})
+        messages.success(request, f"Колонку «{stage.name}» додано. Не забудьте зберегти вигляд дошки.")
+    else:
+        error = "; ".join(e for errors in form.errors.values() for e in errors)
+        if wants_json:
+            return JsonResponse({"ok": False, "error": error}, status=400)
+        messages.error(request, error)
+    return redirect(_back(request, reverse("recruiting:vacancy_list")))
+
+
+@login_required
+@permission_required("recruiting.change_vacancy", raise_exception=True)
+@require_POST
+def stage_update(request, pk):
+    stage = get_object_or_404(CustomStage, pk=pk)
+    form = CustomStageForm(request.POST, instance=stage)
+    if form.is_valid():
+        form.save()
+        messages.success(request, f"Колонку «{stage.name}» змінено.")
+    else:
+        messages.error(request, "; ".join(e for errors in form.errors.values() for e in errors))
+    return redirect(_back(request, reverse("recruiting:vacancy_list")))
+
+
+@login_required
+@permission_required("recruiting.change_vacancy", raise_exception=True)
+@require_POST
+def stage_delete(request, pk):
+    """Видалити власну колонку можна, лише якщо в ній немає жодного кандидата (на будь-якій вакансії)."""
+    stage = get_object_or_404(CustomStage, pk=pk)
+    in_use = Application.objects.filter(stage=stage.key).count()
+    if in_use:
+        messages.error(
+            request,
+            f"У колонці «{stage.name}» є кандидати ({in_use}). Спершу перенесіть їх в інші статуси, "
+            "або просто приберіть колонку з вигляду дошки.",
+        )
+    else:
+        key = stage.key
+        for template in BoardTemplate.objects.all():
+            if key in template.columns:
+                template.columns = [k for k in template.columns if k != key]
+                template.save(update_fields=["columns", "updated_at"])
+        stage.delete()
+        messages.success(request, f"Колонку «{stage.name}» видалено.")
+    return redirect(_back(request, reverse("recruiting:vacancy_list")))
+
+
+@login_required
+@permission_required("recruiting.change_vacancy", raise_exception=True)
+@require_POST
+def board_template_delete(request, pk):
+    template = get_object_or_404(BoardTemplate, pk=pk)
+    count = template.vacancies.count()
+    template.delete()  # вакансії з цим виглядом повертаються до стандартного (усі статуси)
+    messages.success(
+        request,
+        f"Вигляд «{template.name}» видалено" + (f"; {count} вакансій тепер показують усі статуси." if count else "."),
+    )
+    return redirect(_back(request, reverse("recruiting:vacancy_list")))

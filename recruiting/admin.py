@@ -1,6 +1,15 @@
 from django.contrib import admin
 
-from .models import Application, ApplicationEvent, Candidate, Company, Vacancy, WorkUaSyncState
+from .models import (
+    Application,
+    ApplicationEvent,
+    BoardTemplate,
+    Candidate,
+    Company,
+    CustomStage,
+    Vacancy,
+    WorkUaSyncState,
+)
 
 
 @admin.register(Company)
@@ -47,3 +56,13 @@ class WorkUaSyncStateAdmin(admin.ModelAdmin):
 
     def has_add_permission(self, request):
         return False
+
+
+@admin.register(CustomStage)
+class CustomStageAdmin(admin.ModelAdmin):
+    list_display = ["name", "kind", "color", "created_by", "created_at"]
+
+
+@admin.register(BoardTemplate)
+class BoardTemplateAdmin(admin.ModelAdmin):
+    list_display = ["name", "created_by", "updated_at"]

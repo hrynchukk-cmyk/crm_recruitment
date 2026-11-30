@@ -1,17 +1,36 @@
 {% load static %}
-{% with can_move=perms.recruiting.change_application %}
-<p class="board-hint muted small">
-  {% if can_move %}Перетягніть картку в іншу колонку, щоб змінити статус. На телефоні статус змінюється списком на картці.{% endif %}
-  {% if query %}Показано лише тих, хто підходить під пошук «{{ query }}».{% endif %}
-</p>
+{% with can_move=perms.recruiting.change_application can_setup=perms.recruiting.change_vacancy %}
+<div class="board-bar">
+  {% if can_setup %}
+    <form method="post" action="{% url 'recruiting:vacancy_board_template' vacancy.pk %}" class="inline board-template-form">
+      {% csrf_token %}
+      <label for="board-template">Колонки:</label>
+      <select id="board-template" name="template" data-autosubmit>
+        <option value="">Усі статуси (стандартний вигляд)</option>
+        {% for t in board_templates %}<option value="{{ t.pk }}" {% if vacancy.board_template_id == t.pk %}selected{% endif %}>{{ t.name }}</option>{% endfor %}
+      </select>
+      <noscript><button class="btn">Застосувати</button></noscript>
+    </form>
+    <a class="btn" href="{% url 'recruiting:board_settings' vacancy.pk %}">
+      <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><path d="M19 8v8M15 12h8"/></svg>
+      Налаштувати колонки</a>
+  {% elif vacancy.board_template %}
+    <span class="muted small">Колонки: {{ vacancy.board_template.name }}</span>
+  {% endif %}
+  <p class="board-hint muted small">
+    {% if can_move %}Перетягніть картку в іншу колонку, щоб змінити статус. CRM попросить коротко прокоментувати зміну.{% endif %}
+    {% if query %}Показано лише тих, хто підходить під пошук «{{ query }}».{% endif %}
+  </p>
+</div>
 <div class="board" data-board data-csrf="{{ csrf_token }}"{% if can_move %} data-can-move{% endif %}>
   {% for col in columns %}
-  <section class="board-col{% if col.closed %} closed{% endif %}" data-stage="{{ col.value }}" aria-label="{{ col.label }}">
-    <header class="board-col-head">
-      <span class="board-dot stage-{{ col.value }}" aria-hidden="true"></span>
-      <span class="board-col-title">{{ col.label }}</span>
+  <section class="board-col{% if col.stage.closed %} closed{% endif %}{% if col.extra %} extra{% endif %}" data-stage="{{ col.stage.key }}" data-label="{{ col.stage.label }}" aria-label="{{ col.stage.label }}">
+    <header class="board-col-head"{% if col.extra %} title="Цього статусу немає у вибраному вигляді дошки, але на вакансії є кандидати з ним"{% endif %}>
+      <span class="board-dot {{ col.stage.css }}" aria-hidden="true"></span>
+      <span class="board-col-title">{{ col.stage.label }}</span>
       <span class="count" data-count>{{ col.items|length }}</span>
     </header>
+    {% if col.extra %}<div class="board-col-note">поза вибраним виглядом</div>{% endif %}
     <div class="board-cards" data-dropzone>
       {% for a in col.items %}
       <article class="board-card" data-id="{{ a.pk }}"{% if can_move %} draggable="true" data-stage-url="{% url 'recruiting:application_stage' a.pk %}"{% endif %} data-interview="{% if a.interview_at %}{{ a.interview_at|date:'c' }}{% endif %}">
@@ -46,18 +65,6 @@
 </div>
 
 {% if can_move %}
-<dialog class="board-dialog" id="interview-dialog">
-  <form method="dialog">
-    <h2>Дата співбесіди</h2>
-    <p class="muted small" data-dialog-name></p>
-    <label for="interview-at">Дата і час</label>
-    <input type="datetime-local" id="interview-at" required>
-    <div class="actions">
-      <button class="btn primary" value="ok">Запросити</button>
-      <button class="btn" value="cancel" formnovalidate>Скасувати</button>
-    </div>
-  </form>
-</dialog>
 <div class="board-toast" role="alert" hidden></div>
 <script src="{% static 'js/board.js' %}" defer></script>
 {% endif %}

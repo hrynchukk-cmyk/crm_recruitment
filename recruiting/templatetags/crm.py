@@ -24,3 +24,19 @@ def plural(n, forms: str) -> str:
     """{{ n|plural:"вакансія,вакансії,вакансій" }} → форма слова для числа n (без самого числа)."""
     one, few, many = forms.split(",")
     return uk_plural(n, one, few, many)
+
+
+@register.filter
+def stage_label(key) -> str:
+    """{{ event.to_stage|stage_label }} → назва статусу (вбудованого або власного)."""
+    from recruiting.stages import get_stage
+
+    return get_stage(key or "").label if key else ""
+
+
+@register.filter
+def stage_css(key) -> str:
+    """{{ a.stage|stage_css }} → клас кольору статусу."""
+    from recruiting.stages import get_stage
+
+    return get_stage(key or "").css

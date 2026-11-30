@@ -5,7 +5,6 @@
   if (!board || !board.hasAttribute("data-can-move")) return;
 
   var csrf = board.getAttribute("data-csrf");
-  var dialog = document.getElementById("interview-dialog");
   var toast = document.querySelector(".board-toast");
   var dragged = null;
   var toastTimer = null;
@@ -25,48 +24,39 @@
     toastTimer = setTimeout(function () { toast.hidden = true; }, 6000);
   }
 
-  // Для «Запрошено на співбесіду» потрібні дата й час. Повертає значення поля або null, якщо скасували.
-  function askInterviewDate(card) {
-    return new Promise(function (resolve) {
-      var input = dialog.querySelector("input");
-      dialog.querySelector("[data-dialog-name]").textContent = card.querySelector(".board-card-name").textContent;
-      input.value = "";
-      dialog.returnValue = "";
-      dialog.addEventListener("close", function onClose() {
-        dialog.removeEventListener("close", onClose);
-        resolve(dialog.returnValue === "ok" && input.value ? input.value : null);
-      });
-      dialog.showModal();
-      input.focus();
-    });
-  }
-
   function setStageSelect(card, stage) {
     var select = card.querySelector(".board-card-stage");
     if (select) select.value = stage;
   }
 
-  function move(card, toCol) {
+  // Кожна зміна статусу — з коментарем (і датою для співбесіди): спершу питаємо, потім переносимо й зберігаємо.
+  function move(card, to, toCol) {
     var fromCol = card.closest(".board-col");
     var from = fromCol.getAttribute("data-stage");
-    var to = toCol.getAttribute("data-stage");
     if (from === to) return;
 
-    var needDate = to === "interview" && !card.getAttribute("data-interview");
-    (needDate ? askInterviewDate(card) : Promise.resolve("")).then(function (when) {
-      if (when === null) { setStageSelect(card, from); return; }
+    var select = card.querySelector(".board-card-stage");
+    var option = select && select.querySelector('option[value="' + to + '"]');
+    window.CRM.askStageChange({
+      candidate: card.querySelector(".board-card-name").textContent,
+      stageLabel: toCol ? toCol.getAttribute("data-label") : (option ? option.textContent : to),
+      stageCss: toCol ? toCol.querySelector(".board-dot").className.replace("board-dot", "") : "",
+      needDate: to === "interview" && !card.getAttribute("data-interview"),
+    }).then(function (answer) {
+      if (!answer) { setStageSelect(card, from); return; }
 
       // Переносимо одразу, а якщо сервер не прийме — повертаємо на місце.
       var placeholder = document.createComment("board-card");
       card.parentNode.insertBefore(placeholder, card);
-      toCol.querySelector("[data-dropzone]").prepend(card);
+      if (toCol) toCol.querySelector("[data-dropzone]").prepend(card);
       setStageSelect(card, to);
       card.classList.add("saving");
       updateCounts();
 
       var body = new FormData();
       body.append("stage", to);
-      if (when) body.append("interview_at", when);
+      body.append("comment", answer.comment);
+      if (answer.interview_at) body.append("interview_at", answer.interview_at);
       fetch(card.getAttribute("data-stage-url"), {
         method: "POST",
         body: body,
@@ -80,6 +70,8 @@
           });
         })
         .then(function (data) {
+          // Статусу немає серед колонок цього вигляду — перезавантажуємо, щоб з'явилася його колонка.
+          if (!toCol) { window.location.reload(); return; }
           placeholder.remove();
           card.classList.remove("saving");
           card.setAttribute("data-interview", data.interview_at || "");
@@ -146,13 +138,12 @@
     if (!col) return;
     event.preventDefault();
     col.classList.remove("drop-target");
-    move(dragged, col);
+    move(dragged, col.getAttribute("data-stage"), col);
   });
 
   board.addEventListener("change", function (event) {
     if (!event.target.classList.contains("board-card-stage")) return;
     var card = event.target.closest(".board-card");
-    var col = column(event.target.value);
-    if (col) move(card, col);
+    move(card, event.target.value, column(event.target.value));
   });
 })();

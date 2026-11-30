@@ -1,0 +1,146 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Колонки дошки — {{ vacancy.title }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <a class="muted small" href="{{ vacancy.get_absolute_url }}?view=board">← {{ vacancy.title }} · дошка</a>
+    <h1>Колонки дошки</h1>
+    <p class="page-sub">Виберіть, які статуси показувати і в якому порядку, додайте свої колонки. Збережений вигляд можна застосувати до інших вакансій.</p>
+  </div>
+</div>
+
+<div class="settings-grid">
+  <section class="card">
+    <div class="settings-head">
+      <h2>Колонки зліва направо</h2>
+      <form method="get" class="inline settings-start">
+        <label for="start-from" class="muted small">Почати з:</label>
+        <select id="start-from" name="template" data-autosubmit>
+          <option value="all" {% if not editing %}selected{% endif %}>Усі статуси</option>
+          {% for t in templates %}<option value="{{ t.pk }}" {% if editing and editing.pk == t.pk %}selected{% endif %}>{{ t.name }}</option>{% endfor %}
+        </select>
+      </form>
+    </div>
+    <p class="muted small">Перетягніть рядок за ⠿ або скористайтеся стрілками. Зніміть галочку, щоб сховати колонку: кандидатів із цим статусом CRM однаково покаже в кінці дошки.</p>
+
+    <form method="post" id="board-form" class="form">
+      {% csrf_token %}
+      <ol class="column-list" data-column-list>
+        {% for row in rows %}
+        <li class="column-row{% if not row.shown %} off{% endif %}" draggable="true" data-key="{{ row.stage.key }}" data-closed="{% if row.stage.closed %}1{% endif %}">
+          <span class="drag-handle" aria-hidden="true" title="Перетягніть, щоб змінити порядок">⠿</span>
+          <label class="column-check">
+            <input type="checkbox" name="columns" value="{{ row.stage.key }}" {% if row.shown %}checked{% endif %}>
+            <span class="board-dot {{ row.stage.css }}" aria-hidden="true"></span>
+            <span class="column-name">{{ row.stage.label }}</span>
+          </label>
+          <span class="column-kind">{{ row.stage.kind_label }}{% if row.stage.custom %} · <em>власна</em>{% endif %}</span>
+          <span class="column-move">
+            <button type="button" class="icon-btn" data-move="up" aria-label="Вище">↑</button>
+            <button type="button" class="icon-btn" data-move="down" aria-label="Нижче">↓</button>
+          </span>
+          {% if row.stage.custom %}
+          <details class="column-edit">
+            <summary>Змінити</summary>
+            <div class="column-edit-body">
+              <input form="stage-edit-{{ row.stage.custom_id }}" name="name" value="{{ row.stage.label }}" maxlength="60" aria-label="Назва колонки" required>
+              <select form="stage-edit-{{ row.stage.custom_id }}" name="kind" aria-label="Етап воронки">
+                {% for value, label in kind_choices %}<option value="{{ value }}" {% if value == row.stage.kind %}selected{% endif %}>{{ label }}</option>{% endfor %}
+              </select>
+              <select form="stage-edit-{{ row.stage.custom_id }}" name="color" aria-label="Колір">
+                {% for value, label in color_choices %}<option value="{{ value }}" {% if row.stage.css == 'stage-c-'|add:value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+              </select>
+              <button class="btn" form="stage-edit-{{ row.stage.custom_id }}">Зберегти</button>
+              <button class="btn danger-btn" form="stage-delete-{{ row.stage.custom_id }}"
+                      {% if row.used %}disabled title="У цій колонці {{ row.used }} канд. — спершу перенесіть їх"{% endif %}>Видалити</button>
+            </div>
+          </details>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ol>
+
+      <fieldset class="save-box">
+        <legend>Зберегти вигляд</legend>
+        {% if editing %}
+          <label class="radio-row"><input type="radio" name="save_as" value="update" checked> Оновити вигляд «{{ editing.name }}»
+            {% with n=editing.vacancies.count %}{% if n > 1 %}<span class="muted small">(зміниться на {{ n }} вакансіях)</span>{% endif %}{% endwith %}</label>
+          <input type="hidden" name="template_id" value="{{ editing.pk }}">
+        {% endif %}
+        <label class="radio-row"><input type="radio" name="save_as" value="new" {% if not editing %}checked{% endif %}> Зберегти як новий вигляд</label>
+        <input type="text" name="name" maxlength="80" placeholder="Назва, напр.: Лінійний персонал" aria-label="Назва нового вигляду" class="save-name">
+
+        {% if other_vacancies %}
+        <details class="apply-to">
+          <summary>Застосувати також до інших вакансій</summary>
+          <div class="apply-list">
+            {% for v in other_vacancies %}
+              <label><input type="checkbox" name="apply_to" value="{{ v.pk }}"> {{ v.title }}{% if v.company %} <span class="muted small">— {{ v.company }}</span>{% endif %}
+                {% if v.board_template %}<span class="muted small">(зараз: {{ v.board_template.name }})</span>{% endif %}</label>
+            {% endfor %}
+          </div>
+        </details>
+        {% endif %}
+      </fieldset>
+      <div class="actions">
+        <button class="btn primary">Зберегти й застосувати до «{{ vacancy.title }}»</button>
+        <a class="btn" href="{{ vacancy.get_absolute_url }}?view=board">Скасувати</a>
+      </div>
+    </form>
+
+    {% for row in rows %}{% if row.stage.custom %}
+      <form id="stage-edit-{{ row.stage.custom_id }}" method="post" action="{% url 'recruiting:stage_update' row.stage.custom_id %}" hidden>
+        {% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}"></form>
+      <form id="stage-delete-{{ row.stage.custom_id }}" method="post" action="{% url 'recruiting:stage_delete' row.stage.custom_id %}" hidden
+            data-confirm="Видалити колонку «{{ row.stage.label }}»? Вона зникне з усіх виглядів дошки.">
+        {% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}"></form>
+    {% endif %}{% endfor %}
+  </section>
+
+  <div class="settings-side">
+    <section class="card">
+      <h2>Нова колонка</h2>
+      <p class="muted small">Власний статус, наприклад «Відправили резюме клієнту» чи «Медогляд». Його можна ставити кандидатам на всіх вакансіях.</p>
+      <form method="post" action="{% url 'recruiting:stage_create' %}" class="form" data-add-column>
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ request.get_full_path }}">
+        {% include "recruiting/_form_fields.html" with form=stage_form %}
+        <p class="error" data-add-error hidden></p>
+        <button class="btn">+ Додати колонку</button>
+      </form>
+    </section>
+
+    {% if templates %}
+    <section class="card">
+      <h2>Збережені вигляди</h2>
+      <ul class="template-list">
+        {% for t in templates %}
+          <li>
+            <a href="?template={{ t.pk }}"><strong>{{ t.name }}</strong></a>
+            <span class="muted small">{{ t.columns|length }} колонок · вакансій: {{ t.vacancies.count }}</span>
+            <form method="post" action="{% url 'recruiting:board_template_delete' t.pk %}" class="inline" data-confirm="Видалити вигляд «{{ t.name }}»? Вакансії з ним показуватимуть усі статуси.">
+              {% csrf_token %}<input type="hidden" name="next" value="{{ request.path }}">
+              <button class="link danger-link">видалити</button>
+            </form>
+          </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+  </div>
+</div>
+
+<template id="column-row-template">
+  <li class="column-row" draggable="true">
+    <span class="drag-handle" aria-hidden="true">⠿</span>
+    <label class="column-check"><input type="checkbox" name="columns" checked><span class="board-dot" aria-hidden="true"></span><span class="column-name"></span></label>
+    <span class="column-kind"></span>
+    <span class="column-move">
+      <button type="button" class="icon-btn" data-move="up" aria-label="Вище">↑</button>
+      <button type="button" class="icon-btn" data-move="down" aria-label="Нижче">↓</button>
+    </span>
+  </li>
+</template>
+<script src="{% static 'js/board_settings.js' %}" defer></script>
+{% endblock %}

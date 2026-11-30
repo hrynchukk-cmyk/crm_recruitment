@@ -20,7 +20,9 @@ from .models import (
 @transaction.atomic
 def change_stage(application: Application, new_stage: str, user=None, comment: str = "") -> bool:
     """Змінює статус і записує подію в історію. Повертає False, якщо статус той самий."""
-    if new_stage not in Application.Stage.values:
+    from .stages import is_valid
+
+    if not is_valid(new_stage):
         raise ValueError(f"Невідомий статус: {new_stage}")
     if application.stage == new_stage:
         if comment:

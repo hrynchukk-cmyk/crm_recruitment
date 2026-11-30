@@ -58,6 +58,12 @@ def map_status(text: str) -> str | None:
     t = _norm(text)
     if not t:
         return S.NEW
+    # Власні статуси (колонки дошки) — за точною назвою.
+    from .stages import all_stages
+
+    for info in all_stages():
+        if info.custom and _norm(info.label) == t:
+            return info.key
     rules = [
         (("зателефон",), S.NEW),
         (("вайбер", "viber", "написал", "написав"), S.VIBER),

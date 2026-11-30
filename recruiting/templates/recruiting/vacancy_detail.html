@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load crm %}
 {% block title %}{{ vacancy.title }} — CRM рекрутингу{% endblock %}
 {% block main_class %}{% if view == 'board' %}wide{% endif %}{% endblock %}
 {% block content %}
@@ -118,8 +119,8 @@
         <form method="post" action="{% url 'recruiting:application_stage' a.pk %}">
           {% csrf_token %}
           <input type="hidden" name="next" value="{{ request.get_full_path }}">
-          <select name="stage" data-autosubmit class="stage-select stage-{{ a.stage }}" aria-label="Статус">
-            {% for value, label in stage_choices %}<option value="{{ value }}" {% if value == a.stage %}selected{% endif %}>{{ label }}</option>{% endfor %}
+          <select name="stage" data-stage-change class="stage-select {{ a.stage_info.css }}" aria-label="Статус" data-candidate="{{ a.candidate.full_name }}" data-has-interview="{% if a.interview_at %}1{% endif %}">
+            {% for value, label in stage_choices %}<option value="{{ value }}" data-css="{{ value|stage_css }}" {% if value == a.stage %}selected{% endif %}>{{ label }}</option>{% endfor %}
           </select>
           <noscript><button class="btn">OK</button></noscript>
         </form>
@@ -141,4 +142,5 @@
   </tbody>
 </table>
 {% endif %}
+{% if perms.recruiting.change_application %}{% include "recruiting/_stage_dialog.html" %}{% endif %}
 {% endblock %}
