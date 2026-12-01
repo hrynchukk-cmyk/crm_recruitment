@@ -66,6 +66,7 @@ def map_status(text: str) -> str | None:
             return info.key
     rules = [
         (("зателефон",), S.NEW),
+        (("додан",), S.ADDED),
         (("вайбер", "viber", "написал", "написав"), S.VIBER),
         (("не додзвон", "не бере", "недодзвон"), S.NO_ANSWER),
         (("передзвон",), S.CALLBACK),

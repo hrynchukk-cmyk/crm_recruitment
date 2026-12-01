@@ -67,7 +67,7 @@ def _safe_next(request, fallback: str) -> str:
 def _channel_count(channel: str, *, new_only: bool = False) -> Count:
     condition = Q(applications__channel=channel)
     if new_only:
-        condition &= Q(applications__stage=Application.Stage.NEW)
+        condition &= Q(applications__stage__in=[Application.Stage.ADDED, Application.Stage.NEW])
     return Count("applications", filter=condition)
 
 
@@ -350,6 +350,7 @@ def vacancy_add_candidate(request, pk):
             source=candidate.source,
             user=request.user,
             workua_response_id=response_id,
+            stage=Application.Stage.ADDED,  # додані вручну — окрема колонка «Доданий», а не «Зателефонувати»
         )
         if not created:
             messages.warning(
@@ -448,13 +449,6 @@ def application_stage(request, pk):
         messages.info(request, f"{application.candidate}: вкажіть дату і час співбесіди.")
         return redirect(fix_on_card)
 
-    # Кожна зміна статусу — з коментарем, щоб в історії було видно, що сталося.
-    if new_stage != application.stage and not comment:
-        error = "Додайте коментар до зміни статусу: що сказав кандидат, чому відмова тощо."
-        if wants_json:
-            return JsonResponse({"ok": False, "error": error, "need_comment": True}, status=400)
-        messages.error(request, f"{application.candidate}: {error}")
-        return redirect(fix_on_card)
 
     if interview_at and interview_at != application.interview_at:
         application.interview_at = interview_at

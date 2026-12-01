@@ -1,4 +1,4 @@
-// Зміна статусу кандидата завжди з коментарем: вікно спільне для списку, дошки й картки кандидата.
+// Зміна статусу кандидата: вікно з коментарем за бажанням (і датою для співбесіди), спільне для списку, дошки й картки.
 (function () {
   "use strict";
   var CRM = (window.CRM = window.CRM || {});
@@ -24,13 +24,21 @@
       dialog.addEventListener("close", function onClose() {
         dialog.removeEventListener("close", onClose);
         var text = comment.value.trim();
-        if (dialog.returnValue !== "ok" || !text || (opts.needDate && !date.value)) return resolve(null);
+        if (dialog.returnValue !== "ok" || (opts.needDate && !date.value)) return resolve(null);
         resolve({ comment: text, interview_at: opts.needDate ? date.value : "" });
       });
       dialog.showModal();
       (opts.needDate ? date : comment).focus();
     });
   };
+
+  // Ctrl+Enter / Cmd+Enter у полі коментаря — зберегти, не тягнучись до кнопки.
+  comment.addEventListener("keydown", function (event) {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      dialog.querySelector('button[value="ok"]').click();
+    }
+  });
 
   function setHidden(form, name, value) {
     var input = form.querySelector('input[type="hidden"][name="' + name + '"]');
@@ -44,12 +52,12 @@
   }
 
   function submitWith(form, result) {
-    setHidden(form, "comment", result.comment);
+    if (result.comment) setHidden(form, "comment", result.comment);
     if (result.interview_at) setHidden(form, "interview_at", result.interview_at);
     form.submit();
   }
 
-  // Вигляд «Список»: статус у таблиці змінюється лише після коментаря.
+  // Вигляд «Список»: статус у таблиці зберігається після підтвердження у вікні.
   document.querySelectorAll("select[data-stage-change]").forEach(function (select) {
     var initial = select.value;
     select.addEventListener("change", function () {
