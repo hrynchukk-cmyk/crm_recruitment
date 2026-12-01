@@ -67,7 +67,7 @@ def _safe_next(request, fallback: str) -> str:
 def _channel_count(channel: str, *, new_only: bool = False) -> Count:
     condition = Q(applications__channel=channel)
     if new_only:
-        condition &= Q(applications__stage=Application.Stage.NEW)
+        condition &= Q(applications__stage__in=[Application.Stage.ADDED, Application.Stage.NEW])
     return Count("applications", filter=condition)
 
 
@@ -350,6 +350,7 @@ def vacancy_add_candidate(request, pk):
             source=candidate.source,
             user=request.user,
             workua_response_id=response_id,
+            stage=Application.Stage.ADDED,  # додані вручну — окрема колонка «Доданий», а не «Зателефонувати»
         )
         if not created:
             messages.warning(

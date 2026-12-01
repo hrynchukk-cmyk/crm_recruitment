@@ -623,12 +623,12 @@ class AddCandidateFormTests(BaseTestCase):
         self.url = reverse("recruiting:vacancy_add_candidate", args=[self.vacancy.pk])
         self.data = {"channel": "sourced", "full_name": "Тарас", "phone": "096 748-70-76", "source": "manual"}
 
-    def test_new_candidate_starts_with_call_status(self):
+    def test_manually_added_candidate_starts_as_added(self):
         response = self.client.post(self.url, self.data)
         application = self.vacancy.applications.get()
-        self.assertEqual(application.stage, Application.Stage.NEW)  # «Зателефонувати», не Viber
+        self.assertEqual(application.stage, Application.Stage.ADDED)  # окрема колонка «Доданий», не «Зателефонувати»
         page = self.client.get(response["Location"])
-        self.assertContains(page, 'class="badge stage-new">Зателефонувати</span>', html=False)
+        self.assertContains(page, 'class="badge stage-added">Доданий</span>', html=False)
 
     def test_email_is_optional_and_placeholders_are_empty(self):
         for value in ["", "-", "немає", "?"]:
@@ -1572,3 +1572,51 @@ class StatusCommentTests(BaseTestCase):
         self.assertContains(listing, "data-stage-change")
         self.assertContains(listing, 'id="stage-dialog"')
         self.assertContains(listing, "Коментар <span class=\"muted small\">— за бажанням</span>", html=False)
+
+
+class AddedStageTests(BaseTestCase):
+    """«Доданий» — для кандидатів, яких рекрутер додав вручну; відгуки з Work.ua і далі йдуть у «Зателефонувати»."""
+
+    def setUp(self):
+        self.client.force_login(self.user)
+
+    def test_only_manual_additions_are_added(self):
+        manual, _ = attach_candidate(self.vacancy, Candidate.objects.create(full_name="Вручну"), stage=Application.Stage.ADDED)
+        response, _ = attach_candidate(self.vacancy, Candidate.objects.create(full_name="Відгук"),
+                                       channel=Application.Channel.RESPONSE)
+        self.assertEqual((manual.stage, response.stage), ("added", "new"))
+        self.assertEqual(manual.events.get().to_stage, "added")
+        self.assertTrue(manual.is_active)
+
+    def test_first_board_column_and_new_counter(self):
+        attach_candidate(self.vacancy, Candidate.objects.create(full_name="Вручну"), stage=Application.Stage.ADDED)
+        board = self.client.get(self.vacancy.get_absolute_url(), {"view": "board", "channel": "all"})
+        columns = [(c["stage"].key, c["stage"].label, len(c["items"])) for c in board.context["columns"]]
+        self.assertEqual(columns[0], ("added", "Доданий", 1))
+        self.assertEqual(columns[1][0], "new")
+        listing = self.client.get(reverse("recruiting:vacancy_list"))
+        row = next(v for v in listing.context["vacancies"] if v.pk == self.vacancy.pk)
+        self.assertEqual(row.sourced_new, 1)  # «+N — нові, з якими ще не працювали»
+        dashboard = self.client.get(reverse("recruiting:dashboard"))
+        self.assertEqual(dashboard.context["data"].kpis["to_call"], 1)
+
+    def test_saved_board_views_get_the_new_column(self):
+        import importlib
+
+        from django.apps import apps as django_apps
+
+        migration = importlib.import_module("recruiting.migrations.0008_board_views_add_added_column")
+        with_new = BoardTemplate.objects.create(name="Лінійний", columns=["new", "thinking", "hired"])
+        without_new = BoardTemplate.objects.create(name="Співбесіди", columns=["interview", "hired"])
+        migration.add_column(django_apps, None)
+        with_new.refresh_from_db()
+        without_new.refresh_from_db()
+        self.assertEqual(with_new.columns, ["added", "new", "thinking", "hired"])
+        self.assertEqual(without_new.columns, ["added", "interview", "hired"])
+        migration.add_column(django_apps, None)  # повторно нічого не дублює
+        with_new.refresh_from_db()
+        self.assertEqual(with_new.columns.count("added"), 1)
+
+    def test_csv_status_added(self):
+        self.assertEqual(map_status("Доданий"), Application.Stage.ADDED)
+        self.assertEqual(map_status("Зателефонувати"), Application.Stage.NEW)

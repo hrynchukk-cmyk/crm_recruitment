@@ -78,12 +78,17 @@ def attach_candidate(
     workua_response_id: str = "",
     cover_letter: str = "",
     applied_at=None,
+    stage: str = Application.Stage.NEW,
 ) -> tuple[Application, bool]:
-    """Додає кандидата на вакансію (якщо його там ще немає). Повертає (application, created)."""
+    """Додає кандидата на вакансію (якщо його там ще немає). Повертає (application, created).
+
+    stage — початковий статус: «Зателефонувати» для відгуків з Work.ua та імпорту, «Доданий» — для доданих вручну.
+    """
     application, created = Application.objects.get_or_create(
         vacancy=vacancy,
         candidate=candidate,
         defaults={
+            "stage": stage,
             "channel": channel,
             "source": source,
             "workua_response_id": workua_response_id,

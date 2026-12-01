@@ -246,6 +246,7 @@ textarea { width: 100%; line-height: 1.45; }
   background-color: #eceef2; color: var(--text-2); vertical-align: middle; white-space: nowrap; }
 h1 .badge { font-size: .8rem; position: relative; top: -3px; margin-left: 4px; }
 /* Кольори статусів задаються через background-color, щоб у <select> лишалася стрілка (background-image). */
+.stage-added { background-color: #ebe9fd; color: #4338ca; }
 .stage-new { background-color: #e3ecfe; color: #1e4bb8; }
 .stage-no_answer { background-color: #eff0f2; color: #555b66; }
 .stage-viber { background-color: #efe7fb; color: #6537b8; }

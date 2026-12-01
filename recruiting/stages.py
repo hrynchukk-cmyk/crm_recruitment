@@ -29,6 +29,7 @@ KIND_ORDER = list(KIND_LABELS)
 ACTIVE_KINDS = ("to_call", "working", "interview")
 
 BUILTIN_KINDS = {
+    S.ADDED: "to_call",
     S.NEW: "to_call",
     S.NO_ANSWER: "working",
     S.VIBER: "working",

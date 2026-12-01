@@ -329,6 +329,7 @@ class Application(models.Model):
         SOURCED = "sourced", "Підібрані рекрутером"
 
     class Stage(models.TextChoices):
+        ADDED = "added", "Доданий"  # рекрутер додав вручну («+ Кандидат»), ще не телефонували
         NEW = "new", "Зателефонувати"
         NO_ANSWER = "no_answer", "Не додзвонилися"
         VIBER = "viber", "Написали у Viber"
@@ -343,6 +344,7 @@ class Application(models.Model):
         REJECTED_BY_CANDIDATE = "rejected_by_candidate", "Не актуально"
 
     ACTIVE_STAGES = [
+        Stage.ADDED,
         Stage.NEW,
         Stage.NO_ANSWER,
         Stage.VIBER,
