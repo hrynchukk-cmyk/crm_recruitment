@@ -1530,25 +1530,27 @@ class CustomColumnsTests(BaseTestCase):
         self.assertEqual(Vacancy.objects.get(pk=self.vacancy.pk).board_template.columns, ["new", key])
 
 
-class MandatoryCommentTests(BaseTestCase):
-    """Зміна статусу кандидата — лише з коментарем."""
+class StatusCommentTests(BaseTestCase):
+    """Коментар до зміни статусу — за бажанням: статус змінюється і без нього, а вписаний коментар іде в історію."""
 
     def setUp(self):
         self.client.force_login(self.user)
         self.app, _ = attach_candidate(self.vacancy, Candidate.objects.create(full_name="Анна", phone="0501112233"))
         self.url = reverse("recruiting:application_stage", args=[self.app.pk])
 
-    def test_form_without_comment_is_rejected(self):
-        response = self.client.post(self.url, {"stage": "thinking"})
-        self.assertRedirects(response, self.app.get_absolute_url() + "?stage=thinking#status", fetch_redirect_response=False)
+    def test_form_without_comment_changes_status(self):
+        response = self.client.post(self.url, {"stage": "thinking", "next": self.vacancy.get_absolute_url()})
+        self.assertRedirects(response, self.vacancy.get_absolute_url(), fetch_redirect_response=False)
         self.app.refresh_from_db()
-        self.assertEqual(self.app.stage, Application.Stage.NEW)
-        self.assertContains(self.client.get(response["Location"]), "Додайте коментар до зміни статусу")
+        self.assertEqual(self.app.stage, Application.Stage.THINKING)
+        self.assertEqual(self.app.events.filter(kind="stage").get().text, "")
 
-    def test_blank_comment_is_rejected(self):
-        response = self.client.post(self.url, {"stage": "thinking", "comment": "   "}, HTTP_X_REQUESTED_WITH="fetch")
-        self.assertEqual(response.status_code, 400)
-        self.assertTrue(response.json()["need_comment"])
+    def test_board_without_comment_changes_status(self):
+        response = self.client.post(self.url, {"stage": "no_answer", "comment": "   "}, HTTP_X_REQUESTED_WITH="fetch")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["ok"])
+        self.app.refresh_from_db()
+        self.assertEqual(self.app.stage, Application.Stage.NO_ANSWER)
 
     def test_comment_goes_to_history(self):
         self.client.post(self.url, {"stage": "thinking", "comment": "Подумає до п'ятниці"})
@@ -1556,12 +1558,12 @@ class MandatoryCommentTests(BaseTestCase):
         self.assertEqual(self.app.stage, Application.Stage.THINKING)
         self.assertEqual(self.app.events.filter(kind="stage").get().text, "Подумає до п'ятниці")
 
-    def test_same_status_needs_no_comment(self):
-        response = self.client.post(self.url, {"stage": "new"})
-        self.assertEqual(response.status_code, 302)
-        self.assertNotIn("stage=new#status", response["Location"])
+    def test_interview_still_needs_date(self):
+        response = self.client.post(self.url, {"stage": "interview"}, HTTP_X_REQUESTED_WITH="fetch")
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(response.json()["need_interview_at"])
 
-    def test_pages_ask_for_comment(self):
+    def test_pages_offer_optional_comment(self):
         page = self.client.get(self.app.get_absolute_url())
         self.assertContains(page, 'id="stage-dialog"')
         self.assertContains(page, "data-stage-quick")
@@ -1569,3 +1571,4 @@ class MandatoryCommentTests(BaseTestCase):
         listing = self.client.get(self.vacancy.get_absolute_url(), {"view": "list", "channel": "all"})
         self.assertContains(listing, "data-stage-change")
         self.assertContains(listing, 'id="stage-dialog"')
+        self.assertContains(listing, "Коментар <span class=\"muted small\">— за бажанням</span>", html=False)

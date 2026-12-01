@@ -448,13 +448,6 @@ def application_stage(request, pk):
         messages.info(request, f"{application.candidate}: вкажіть дату і час співбесіди.")
         return redirect(fix_on_card)
 
-    # Кожна зміна статусу — з коментарем, щоб в історії було видно, що сталося.
-    if new_stage != application.stage and not comment:
-        error = "Додайте коментар до зміни статусу: що сказав кандидат, чому відмова тощо."
-        if wants_json:
-            return JsonResponse({"ok": False, "error": error, "need_comment": True}, status=400)
-        messages.error(request, f"{application.candidate}: {error}")
-        return redirect(fix_on_card)
 
     if interview_at and interview_at != application.interview_at:
         application.interview_at = interview_at

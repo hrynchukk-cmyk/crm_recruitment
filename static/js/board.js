@@ -29,7 +29,7 @@
     if (select) select.value = stage;
   }
 
-  // Кожна зміна статусу — з коментарем (і датою для співбесіди): спершу питаємо, потім переносимо й зберігаємо.
+  // Перед зміною статусу — вікно з коментарем за бажанням (і датою для співбесіди), потім переносимо й зберігаємо.
   function move(card, to, toCol) {
     var fromCol = card.closest(".board-col");
     var from = fromCol.getAttribute("data-stage");
@@ -55,7 +55,7 @@
 
       var body = new FormData();
       body.append("stage", to);
-      body.append("comment", answer.comment);
+      if (answer.comment) body.append("comment", answer.comment);
       if (answer.interview_at) body.append("interview_at", answer.interview_at);
       fetch(card.getAttribute("data-stage-url"), {
         method: "POST",
