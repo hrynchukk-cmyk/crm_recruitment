@@ -216,7 +216,6 @@ def vacancy_form(request, pk=None):
 @permission_required("recruiting.view_vacancy", raise_exception=True)
 def vacancy_detail(request, pk):
     vacancy = get_object_or_404(Vacancy.objects.select_related("company", "recruiter", "board_template"), pk=pk)
-    channel = request.GET.get("channel")
     stage = request.GET.get("stage", "active")
     query = request.GET.get("q", "").strip()
     # Вигляд «Список» або «Дошка» запам'ятовуємо для користувача, щоб не перемикати на кожній вакансії.
@@ -239,29 +238,20 @@ def vacancy_detail(request, pk):
     def count(ch=None, stages=None):
         return sum(n for (c, s), n in counts.items() if (ch is None or c == ch) and (stages is None or s in stages))
 
-    if channel is None:
-        # За замовчуванням — перший розділ, де є кандидати (зазвичай «Відгуки»).
-        channel = next(
-            (ch for ch in Application.Channel.values if count(ch)), Application.Channel.RESPONSE
-        )
-    elif channel not in Application.Channel.values:
-        channel = "all"
-
-    channel_tabs = [
-        (value, label, count(value), count(value, [Application.Stage.NEW]))
-        for value, label in Application.Channel.choices
-    ]
-    channel_tabs.append(("all", "Усі розділи", count(), count(None, [Application.Stage.NEW])))
-
-    in_channel = None if channel == "all" else channel
+    # Розділи (Відгуки / Рекомендовані / Підібрані) — не окремі вкладки: на сторінці завжди всі кандидати вакансії,
+    # а звідки людина, видно на картці й у колонці «Розділ».
+    summary = {
+        "total": count(),
+        "to_call": count(None, [Application.Stage.NEW]),
+        "added": count(None, [Application.Stage.ADDED]),
+        "by_channel": [(label, count(value)) for value, label in Application.Channel.choices if count(value)],
+    }
     known_stages = all_stages()
-    stage_tabs = [("active", "Усі в роботі", count(in_channel, active_keys()))]
-    stage_tabs += [(s.key, s.label, count(in_channel, [s.key])) for s in known_stages]
-    stage_tabs.append(("all", "Усі", count(in_channel)))
+    stage_tabs = [("active", "Усі в роботі", count(None, active_keys()))]
+    stage_tabs += [(s.key, s.label, count(None, [s.key])) for s in known_stages]
+    stage_tabs.append(("all", "Усі", count()))
 
     applications = all_applications.select_related("candidate")
-    if in_channel:
-        applications = applications.filter(channel=in_channel)
     if query:
         applications = applications.filter(
             Q(candidate__full_name__icontains=query)
@@ -276,7 +266,7 @@ def vacancy_detail(request, pk):
         for application in applications.order_by("-stage_changed_at", "-pk"):
             by_stage.setdefault(application.stage, []).append(application)
         template_keys = vacancy.board_template.columns if vacancy.board_template else None
-        present = [st for (ch, st), n in counts.items() if n and (in_channel is None or ch == in_channel)]
+        present = [st for (ch, st), n in counts.items() if n]
         columns = [
             {"stage": info, "items": by_stage.get(info.key, []), "extra": extra}
             for info, extra in board_columns(template_keys, present)
@@ -292,8 +282,7 @@ def vacancy_detail(request, pk):
         {
             "vacancy": vacancy,
             "applications": applications,
-            "channel": channel,
-            "channel_tabs": channel_tabs,
+            "summary": summary,
             "stage_tabs": stage_tabs,
             "stage": stage,
             "query": query,

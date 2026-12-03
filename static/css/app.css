@@ -594,3 +594,26 @@ html:not(.js) .js-only { display: none; }
   .column-row { grid-template-columns: auto minmax(0, 1fr) auto; }
   .column-kind { grid-column: 2; grid-row: 2; }
 }
+
+/* ---------- Меню «⋯» з другорядними діями ---------- */
+.menu { position: relative; }
+.menu > summary { list-style: none; }
+.menu > summary::-webkit-details-marker { display: none; }
+.menu-toggle { width: 40px; padding: 8px 0; }
+.menu-toggle svg { width: 18px; height: 18px; fill: currentColor; }
+.menu[open] > .menu-toggle { background: var(--surface-2); border-color: #b9c0ca; }
+.menu-list { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; display: grid; min-width: 230px; padding: 6px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: var(--shadow-lg); }
+.menu-list form { margin: 0; }
+.menu-list a, .menu-list button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 9px 12px; border: 0;
+  border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: .92rem; font-weight: 520;
+  text-align: left; text-decoration: none; cursor: pointer; }
+.menu-list a:hover, .menu-list button:hover, .menu-list a:focus-visible, .menu-list button:focus-visible {
+  background: var(--surface-2); color: var(--text); text-decoration: none; }
+
+/* Одна плитка «Усі розділи» на сторінці вакансії */
+.sections.single { grid-template-columns: minmax(0, 560px); }
+.section.static:hover { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
+.section-breakdown { flex-basis: 100%; color: var(--muted); font-size: .84rem; }
+/* Коли кнопки дій стоять ліворуч (телефон, планшет), меню розгортається праворуч від «⋯», щоб не виїжджати за екран. */
+.menu-list.align-left { left: 0; right: auto; }

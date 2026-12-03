@@ -4,7 +4,7 @@
 {% block content %}
 <div class="page-head">
   <div>
-    <a class="muted small" href="{{ application.vacancy.get_absolute_url }}?channel={{ application.channel }}">← {{ application.vacancy.title }}{% if application.vacancy.company %} ({{ application.vacancy.company }}){% endif %} · {{ application.get_channel_display }}</a>
+    <a class="muted small" href="{{ application.vacancy.get_absolute_url }}">← {{ application.vacancy.title }}{% if application.vacancy.company %} ({{ application.vacancy.company }}){% endif %} · {{ application.get_channel_display }}</a>
     <h1>{{ candidate.full_name }} <span class="badge {{ application.stage_info.css }}">{{ application.stage_label }}</span></h1>
   </div>
   <a class="btn" href="{% url 'recruiting:candidate_edit' candidate.pk %}?next={{ request.path|urlencode }}">Редагувати дані</a>

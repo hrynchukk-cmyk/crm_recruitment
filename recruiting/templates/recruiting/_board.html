@@ -46,12 +46,10 @@
         {% endif %}
         <div class="board-card-interview small"{% if not a.interview_at or a.stage != 'interview' %} hidden{% endif %}>🗓 Співбесіда <span data-interview-text>{% if a.interview_at %}{{ a.interview_at|date:"d.m H:i" }}{% endif %}</span></div>
         {% if a.note %}<div class="board-card-note">{{ a.note }}</div>{% endif %}
-        {% if channel == 'all' or a.workua_from and a.workua_from != 'send' %}
-          <div class="board-card-tags">
-            {% if channel == 'all' %}<span>{{ a.get_channel_display }}</span>{% endif %}
+        <div class="board-card-tags">
+            <span>{{ a.get_channel_display }}</span>
             {% if a.workua_from == 'phonecall' %}<span>📞 дзвінок</span>{% elif a.workua_from == 'messenger' %}<span>💬 месенджер</span>{% elif a.workua_from == 'saved' %}<span>⭐ з кабінету</span>{% endif %}
-          </div>
-        {% endif %}
+        </div>
         {% if can_move %}
           <select class="board-card-stage" aria-label="Статус: {{ a.candidate.full_name }}">
             {% for value, label in stage_choices %}<option value="{{ value }}" {% if value == a.stage %}selected{% endif %}>{{ label }}</option>{% endfor %}

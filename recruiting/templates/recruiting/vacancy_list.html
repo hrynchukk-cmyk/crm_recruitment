@@ -81,9 +81,9 @@
           · {% if v.recruiter %}{{ v.recruiter.get_full_name|default:v.recruiter.username }}{% else %}без рекрутера{% endif %}
           {% if listing.state == 'active' %}· <span title="{{ listing.hint }}">{{ listing.label }}</span>{% endif %}</div>
         {% endwith %}</td>
-      <td class="num"><a href="{{ v.get_absolute_url }}?channel=response">{{ v.responses }}</a>{% if v.responses_new %} <span class="badge stage-new" title="нові">+{{ v.responses_new }}</span>{% endif %}</td>
-      <td class="num"><a href="{{ v.get_absolute_url }}?channel=recommended">{{ v.recommended }}</a>{% if v.recommended_new %} <span class="badge stage-new" title="нові">+{{ v.recommended_new }}</span>{% endif %}</td>
-      <td class="num"><a href="{{ v.get_absolute_url }}?channel=sourced">{{ v.sourced }}</a>{% if v.sourced_new %} <span class="badge stage-new" title="нові">+{{ v.sourced_new }}</span>{% endif %}</td>
+      <td class="num"><a href="{{ v.get_absolute_url }}">{{ v.responses }}</a>{% if v.responses_new %} <span class="badge stage-new" title="нові">+{{ v.responses_new }}</span>{% endif %}</td>
+      <td class="num"><a href="{{ v.get_absolute_url }}">{{ v.recommended }}</a>{% if v.recommended_new %} <span class="badge stage-new" title="нові">+{{ v.recommended_new }}</span>{% endif %}</td>
+      <td class="num"><a href="{{ v.get_absolute_url }}">{{ v.sourced }}</a>{% if v.sourced_new %} <span class="badge stage-new" title="нові">+{{ v.sourced_new }}</span>{% endif %}</td>
       <td class="num">{{ v.interviews }}</td>
       <td class="num">{{ v.hired }} / {{ v.headcount }}</td>
     </tr>
