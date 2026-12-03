@@ -24,15 +24,30 @@
     {% endif %}
   </div>
   <div class="actions">
-    <a class="btn" href="{% url 'recruiting:vacancy_edit' vacancy.pk %}">Редагувати</a>
-    <a class="btn" href="{% url 'recruiting:vacancy_import' vacancy.pk %}">Імпорт з таблиці</a>
-    {% if vacancy.workua_job_id %}
-      <form method="post" action="{% url 'recruiting:vacancy_sync_workua' vacancy.pk %}" class="inline" data-busy="Оновлюю…">
-        {% csrf_token %}
-        <button class="btn" title="Нові відгуки (з резюме, дзвінки, месенджер) і кандидати, збережені на вакансію в кабінеті Work.ua">⟳ Оновити з Work.ua</button>
-      </form>
+    {% if perms.recruiting.change_vacancy or perms.recruiting.add_candidate %}
+    <details class="menu" data-menu>
+      <summary class="btn menu-toggle" aria-label="Інші дії з вакансією" title="Інші дії">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+      </summary>
+      <div class="menu-list" role="menu">
+        {% if perms.recruiting.change_vacancy %}
+          <a role="menuitem" href="{% url 'recruiting:vacancy_edit' vacancy.pk %}">Редагувати вакансію</a>
+        {% endif %}
+        {% if perms.recruiting.add_candidate %}
+          <a role="menuitem" href="{% url 'recruiting:vacancy_import' vacancy.pk %}">Імпорт з таблиці</a>
+        {% endif %}
+        {% if vacancy.workua_job_id and perms.recruiting.change_vacancy %}
+          <form method="post" action="{% url 'recruiting:vacancy_sync_workua' vacancy.pk %}" data-busy="Оновлюю…">
+            {% csrf_token %}
+            <button role="menuitem" title="Нові відгуки (з резюме, дзвінки, месенджер) і кандидати, збережені на вакансію в кабінеті Work.ua">⟳ Оновити з Work.ua</button>
+          </form>
+        {% endif %}
+      </div>
+    </details>
     {% endif %}
-    <a class="btn primary" href="{% url 'recruiting:vacancy_add_candidate' vacancy.pk %}{% if channel != 'all' %}?channel={{ channel }}{% endif %}">+ Кандидат</a>
+    {% if perms.recruiting.add_candidate %}
+      <a class="btn primary" href="{% url 'recruiting:vacancy_add_candidate' vacancy.pk %}">+ Кандидат</a>
+    {% endif %}
   </div>
 </div>
 
@@ -49,25 +64,26 @@
   </div>
 {% endwith %}{% endif %}
 
-<nav class="sections">
-  {% for value, label, total, new in channel_tabs %}
-    <a class="section {% if channel == value %}active{% endif %}" href="?channel={{ value }}">
-      <span class="section-label">{{ label }}</span>
-      <span class="section-count">{{ total }}</span>
-      {% if new %}<span class="badge stage-new" title="Ще не телефонували">зателефонувати: {{ new }}</span>{% endif %}
-    </a>
-  {% endfor %}
-</nav>
+<div class="sections single">
+  <div class="section active static">
+    <span class="section-label">Усі розділи</span>
+    <span class="section-count">{{ summary.total }}</span>
+    {% if summary.added %}<span class="badge stage-added" title="Додані вручну, ще не телефонували">додано: {{ summary.added }}</span>{% endif %}
+    {% if summary.to_call %}<span class="badge stage-new" title="Ще не телефонували">зателефонувати: {{ summary.to_call }}</span>{% endif %}
+    {% if summary.by_channel %}
+      <span class="section-breakdown">{% for label, n in summary.by_channel %}{{ label }}: {{ n }}{% if not forloop.last %} · {% endif %}{% endfor %}</span>
+    {% endif %}
+  </div>
+</div>
 
 <div class="view-bar">
   <div class="view-switch" role="group" aria-label="Вигляд">
-    <a class="{% if view == 'list' %}active{% endif %}" href="?channel={{ channel }}&view=list{% if query %}&q={{ query|urlencode }}{% endif %}"{% if view == 'list' %} aria-current="true"{% endif %}>
+    <a class="{% if view == 'list' %}active{% endif %}" href="?view=list{% if query %}&q={{ query|urlencode }}{% endif %}"{% if view == 'list' %} aria-current="true"{% endif %}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12"/><path d="M4 6h.01M4 12h.01M4 18h.01"/></svg>Список</a>
-    <a class="{% if view == 'board' %}active{% endif %}" href="?channel={{ channel }}&view=board{% if query %}&q={{ query|urlencode }}{% endif %}"{% if view == 'board' %} aria-current="true"{% endif %}>
+    <a class="{% if view == 'board' %}active{% endif %}" href="?view=board{% if query %}&q={{ query|urlencode }}{% endif %}"{% if view == 'board' %} aria-current="true"{% endif %}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/></svg>Дошка</a>
   </div>
   <form class="search" method="get">
-    <input type="hidden" name="channel" value="{{ channel }}">
     {% if view == 'list' %}<input type="hidden" name="stage" value="{{ stage }}">{% endif %}
     <input type="search" name="q" value="{{ query }}" placeholder="Пошук: ім'я, телефон або примітка">
   </form>
@@ -79,7 +95,7 @@
 <div class="tabs">
   {% for value, label, count in stage_tabs %}
     {% if count or value == 'active' or value == 'all' or stage == value %}
-    <a class="tab {% if stage == value %}active{% endif %}" href="?channel={{ channel }}&stage={{ value }}{% if query %}&q={{ query|urlencode }}{% endif %}">
+    <a class="tab {% if stage == value %}active{% endif %}" href="?stage={{ value }}{% if query %}&q={{ query|urlencode }}{% endif %}">
       {{ label }} <span class="count">{{ count }}</span></a>
     {% endif %}
   {% endfor %}
@@ -92,7 +108,7 @@
       <th class="num">Вік</th>
       <th>Контакт</th>
       <th>Район</th>
-      {% if channel == 'all' %}<th>Розділ</th>{% endif %}
+      <th>Розділ</th>
       <th>Статус</th>
       <th class="note-col">Примітка</th>
     </tr>
@@ -114,7 +130,7 @@
         {% else %}—{% endif %}
       </td>
       <td data-label="Район">{{ a.candidate.get_district_display|default:"—" }}</td>
-      {% if channel == 'all' %}<td class="small" data-label="Розділ">{{ a.get_channel_display }}</td>{% endif %}
+      <td class="small" data-label="Розділ">{{ a.get_channel_display }}</td>
       <td data-label="Статус">
         <form method="post" action="{% url 'recruiting:application_stage' a.pk %}">
           {% csrf_token %}
@@ -136,7 +152,7 @@
     </tr>
   {% empty %}
     <tr><td colspan="7" class="muted">Тут поки нікого немає.
-      <a href="{% url 'recruiting:vacancy_add_candidate' vacancy.pk %}{% if channel != 'all' %}?channel={{ channel }}{% endif %}">Додати кандидата</a>
+      <a href="{% url 'recruiting:vacancy_add_candidate' vacancy.pk %}">Додати кандидата</a>
       або <a href="{% url 'recruiting:vacancy_import' vacancy.pk %}">імпортувати з таблиці</a>.</td></tr>
   {% endfor %}
   </tbody>

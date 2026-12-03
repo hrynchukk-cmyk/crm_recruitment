@@ -93,6 +93,27 @@
         form.classList.add("busy");
       });
     });
+    // Меню «⋯»: розгортається в той бік, де є місце; закривається кліком поза ним або клавішею Esc.
+    document.querySelectorAll("details[data-menu]").forEach(function (menu) {
+      menu.addEventListener("toggle", function () {
+        if (!menu.open) return;
+        var list = menu.querySelector(".menu-list");
+        list.classList.remove("align-left");
+        if (list.getBoundingClientRect().left < 8) list.classList.add("align-left");
+      });
+    });
+    document.addEventListener("click", function (event) {
+      document.querySelectorAll("details[data-menu][open]").forEach(function (menu) {
+        if (!menu.contains(event.target)) menu.removeAttribute("open");
+      });
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key !== "Escape") return;
+      document.querySelectorAll("details[data-menu][open]").forEach(function (menu) {
+        menu.removeAttribute("open");
+        menu.querySelector("summary").focus();
+      });
+    });
     // Повідомлення «збережено» тихо зникають через кілька секунд (помилки — лишаються).
     setTimeout(function () {
       document.querySelectorAll(".messages .msg-success, .messages .msg-info").forEach(function (el) {

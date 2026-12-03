@@ -478,18 +478,32 @@ class ViewTests(BaseTestCase):
         self.assertEqual(Candidate.objects.count(), 1)
         self.assertEqual(candidate.applications.count(), 2)
 
-    def test_vacancy_page_sections(self):
+    def test_vacancy_page_shows_all_sections_together(self):
         for i, channel in enumerate(Application.Channel.values):
             c = Candidate.objects.create(full_name=f"Кандидат {channel}", phone=f"06700000{i}0")
             attach_candidate(self.vacancy, c, channel=channel)
+        attach_candidate(self.vacancy, Candidate.objects.create(full_name="Доданий вручну"), stage=Application.Stage.ADDED)
         url = reverse("recruiting:vacancy_detail", args=[self.vacancy.pk])
-        page = self.client.get(url)  # за замовчуванням — «Відгуки»
-        self.assertContains(page, "Кандидат response")
-        self.assertNotContains(page, "Кандидат recommended")
-        page = self.client.get(url, {"channel": "sourced"})
-        self.assertContains(page, "Кандидат sourced")
-        self.assertNotContains(page, "Кандидат response")
-        self.assertContains(self.client.get(url, {"channel": "all"}), "Кандидат recommended")
+        for params in ({"view": "list"}, {"view": "list", "channel": "sourced"}, {"view": "board"}):
+            with self.subTest(params=params):
+                page = self.client.get(url, params)  # розділи — не вкладки: завжди всі кандидати
+                for channel in Application.Channel.values:
+                    self.assertContains(page, f"Кандидат {channel}")
+                self.assertContains(page, "Усі розділи")
+                self.assertNotContains(page, 'href="?channel=')
+        summary = page.context["summary"]
+        self.assertEqual((summary["total"], summary["to_call"], summary["added"]), (4, 3, 1))
+        self.assertEqual(summary["by_channel"], [("Відгуки", 1), ("Рекомендовані Work.ua", 1), ("Підібрані рекрутером", 2)])
+        self.assertContains(page, "Відгуки: 1 · Рекомендовані Work.ua: 1 · Підібрані рекрутером: 2")
+
+    def test_secondary_actions_are_in_menu(self):
+        page = self.client.get(reverse("recruiting:vacancy_detail", args=[self.vacancy.pk]))
+        self.assertContains(page, '<details class="menu" data-menu>', html=False)
+        for label in ("Редагувати вакансію", "Імпорт з таблиці", "Оновити з Work.ua", "+ Кандидат"):
+            self.assertContains(page, label)
+        self.vacancy.workua_job_id = ""
+        self.vacancy.save()
+        self.assertNotContains(self.client.get(reverse("recruiting:vacancy_detail", args=[self.vacancy.pk])), "Оновити з Work.ua")
 
     def test_interview_requires_date(self):
         candidate = Candidate.objects.create(full_name="Іван Петренко", phone="0671234567")
