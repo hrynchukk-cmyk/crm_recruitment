@@ -617,3 +617,38 @@ html:not(.js) .js-only { display: none; }
 .section-breakdown { flex-basis: 100%; color: var(--muted); font-size: .84rem; }
 /* Коли кнопки дій стоять ліворуч (телефон, планшет), меню розгортається праворуч від «⋯», щоб не виїжджати за екран. */
 .menu-list.align-left { left: 0; right: auto; }
+
+/* ---------- Замовлення: після того, як кандидат вийшов на роботу ---------- */
+.chip-order:not(.active) { border-style: dashed; }
+.order-card { margin-bottom: 16px; padding: 20px 22px; border-left: 4px solid var(--primary); }
+.order-card.order-done { border-left-color: var(--ok); }
+.order-card.order-no_worker { border-left-color: var(--danger); }
+.order-card.order-waiting_payment { border-left-color: var(--warning); }
+.order-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
+.order-head h2 { margin: 0; font-size: 1.15rem; }
+.order-badge { background-color: var(--primary-50); color: var(--primary); }
+.order-done .order-badge, .order-badge.order-done { background-color: #c6ecd4; color: #0f532b; }
+.order-no_worker .order-badge, .order-badge.order-no_worker { background-color: var(--danger-50); color: #ad2521; }
+.order-waiting_payment .order-badge, .order-badge.order-waiting_payment { background-color: var(--warning-50); color: #845300; }
+.order-checks { list-style: none; margin: 12px 0 4px; padding: 0; display: grid; gap: 4px; color: var(--text-2); }
+.order-checks li { display: flex; gap: 8px; align-items: baseline; }
+.order-checks li.ok { color: #12542c; }
+.order-mark { width: 18px; text-align: center; font-weight: 700; color: var(--muted); }
+.order-checks li.ok .order-mark { color: var(--ok); }
+.order-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 8px 28px; }
+.order-grid h3 { margin-top: 1rem; }
+.order-worker { display: grid; gap: 6px; padding: 10px 12px; margin-bottom: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.order-worker-name { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.form .order-date, .form .order-term { display: grid; gap: 4px; font-weight: 560; }
+.form .order-date input { max-width: 200px; }
+.form .order-term input { max-width: 120px; }
+.order-progress { height: 8px; border-radius: 999px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border); overflow: hidden; }
+.order-progress span { display: block; height: 100%; max-width: 100%; border-radius: 999px; background: var(--primary); }
+.order-progress.small-bar { height: 6px; max-width: 160px; margin-bottom: 4px; }
+.order-reopen { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; margin-top: 10px; }
+.order-warning { padding: 10px 12px; border-radius: var(--radius-sm); background: var(--danger-50); color: #8e1f1b; }
+.receipt-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
+.receipt-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.receipt-add summary { cursor: pointer; color: var(--primary); font-weight: 560; margin-bottom: 10px; }
+.receipt-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.board-toast.ok { background: var(--ok-50); color: #12542c; border-color: #c9ead6; }

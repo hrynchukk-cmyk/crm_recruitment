@@ -72,7 +72,12 @@ class Vacancy(models.Model):
     class Status(models.TextChoices):
         OPEN = "open", "Відкрита"
         PAUSED = "paused", "На паузі"
+        FOUND = "found", "Знайдено кандидата"  # працівник вийшов — чекаємо оплату й кінець гарантійного терміну
+        COMPLETED = "completed", "Виконано"  # оплачено і працівник відпрацював гарантійний термін
         CLOSED = "closed", "Закрита"
+
+    # Етап «після пошуку»: ці розділи бачить лише адміністратор.
+    ORDER_STATUSES = (Status.FOUND, Status.COMPLETED)
 
     company = models.ForeignKey(
         Company,
@@ -125,6 +130,13 @@ class Vacancy(models.Model):
         help_text="Коли вакансію опублікували (на Work.ua). Від неї рахуються «дні активності».",
     )
     closed_on = models.DateField("дата закриття", null=True, blank=True)
+    found_on = models.DateField("кандидата знайдено", null=True, blank=True)
+    completed_on = models.DateField("замовлення виконано", null=True, blank=True)
+    guarantee_days = models.PositiveSmallIntegerField(
+        "гарантійний термін, днів",
+        default=30,
+        help_text="Скільки днів працівник має відпрацювати, щоб замовлення вважалося виконаним (зазвичай місяць).",
+    )
     created_at = models.DateTimeField("створено", auto_now_add=True)
     updated_at = models.DateTimeField("оновлено", auto_now=True)
 
@@ -176,23 +188,37 @@ class Vacancy(models.Model):
         return WorkUaListing("expiring", f"Work.ua: закінчується {when}", hint)
 
     @property
+    def is_order_stage(self) -> bool:
+        """Кандидата знайдено (або замовлення виконано) — етап, який бачить лише адміністратор."""
+        return self.status in self.ORDER_STATUSES
+
+    @property
     def workua_needs_attention(self) -> bool:
         """Вакансія відкрита, а оголошення на Work.ua вже не працює або от-от закінчиться — нові відгуки не прийдуть."""
         listing = self.workua_listing
         return bool(listing and listing.state != "active" and self.status == self.Status.OPEN)
 
     def save(self, *args, **kwargs):
-        # Дата закриття ставиться сама, коли вакансію закривають, і знімається, якщо відкрили знову.
-        if self.status == self.Status.CLOSED and not self.closed_on:
-            self.closed_on = timezone.localdate()
-        elif self.status != self.Status.CLOSED:
+        # Дати етапів ставляться самі: закриття, «кандидата знайдено», «виконано»; при поверненні в пошук — знімаються.
+        today = timezone.localdate()
+        if self.status == self.Status.CLOSED:
+            self.closed_on = self.closed_on or today
+        else:
             self.closed_on = None
+        if self.status in self.ORDER_STATUSES:
+            self.found_on = self.found_on or today
+        elif self.status != self.Status.CLOSED:
+            self.found_on = None
+        if self.status == self.Status.COMPLETED:
+            self.completed_on = self.completed_on or today
+        elif self.status != self.Status.CLOSED:
+            self.completed_on = None
         super().save(*args, **kwargs)
 
     @property
     def days_active(self) -> int:
-        """Скільки днів вакансія активна (для закритої — скільки днів була відкрита)."""
-        end = self.closed_on or timezone.localdate()
+        """Скільки днів тривав пошук (для знайденої чи закритої — до дати, коли знайшли або закрили)."""
+        end = self.found_on or self.closed_on or timezone.localdate()
         return max((end - self.opened_on).days, 0)
 
 
@@ -391,6 +417,10 @@ class Application(models.Model):
     workua_has_file = models.BooleanField("є файл резюме на Work.ua", default=False)
     cover_letter = models.TextField("супровідний лист", blank=True)
     interview_at = models.DateTimeField("дата співбесіди", null=True, blank=True)
+    started_on = models.DateField(
+        "вийшов на роботу", null=True, blank=True,
+        help_text="Від цієї дати рахується гарантійний термін. Ставиться сам, коли кандидата переводять у «Вийшов на роботу».",
+    )
     applied_at = models.DateTimeField("дата відгуку / додавання", null=True, blank=True)
     stage_changed_at = models.DateTimeField("статус змінено", auto_now_add=True)
     created_at = models.DateTimeField("додано", auto_now_add=True)
@@ -460,6 +490,41 @@ class ApplicationEvent(models.Model):
 
     def __str__(self) -> str:
         return f"{self.get_kind_display()} ({self.created_at:%d.%m.%Y %H:%M})"
+
+
+class PaymentReceipt(models.Model):
+    """Квитанція про оплату замовлення (вакансії). Файл зберігається в базі: на Railway диск сервісу не постійний."""
+
+    MAX_SIZE = 10 * 1024 * 1024
+    ALLOWED_TYPES = {
+        ".pdf": "application/pdf",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+        ".heic": "image/heic",
+    }
+
+    vacancy = models.ForeignKey(Vacancy, on_delete=models.CASCADE, related_name="receipts", verbose_name="вакансія")
+    file_name = models.CharField("файл", max_length=255)
+    content_type = models.CharField("тип файлу", max_length=50)
+    size = models.PositiveIntegerField("розмір, байт", default=0)
+    data = models.BinaryField("вміст файлу")
+    paid_on = models.DateField("дата оплати", default=timezone.localdate)
+    amount = models.DecimalField("сума, грн", max_digits=10, decimal_places=2, null=True, blank=True)
+    note = models.CharField("примітка", max_length=255, blank=True)
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, verbose_name="хто додав", on_delete=models.SET_NULL, null=True, blank=True
+    )
+    uploaded_at = models.DateTimeField("додано", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "квитанція про оплату"
+        verbose_name_plural = "квитанції про оплату"
+        ordering = ["-paid_on", "-pk"]
+
+    def __str__(self) -> str:
+        return f"{self.file_name} ({self.paid_on:%d.%m.%Y})"
 
 
 class CustomStage(models.Model):

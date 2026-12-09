@@ -45,7 +45,7 @@ class VacancyForm(forms.ModelForm):
             "opened_on": forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
         }
 
-    def __init__(self, *args, can_add_company: bool = True, **kwargs):
+    def __init__(self, *args, can_add_company: bool = True, can_manage_orders: bool = True, **kwargs):
         super().__init__(*args, **kwargs)
         self.can_add_company = can_add_company
         self.fields["company"].required = False
@@ -55,6 +55,13 @@ class VacancyForm(forms.ModelForm):
             # Рекрутер вибирає лише з наявних підприємств; нові додає адміністратор.
             del self.fields["new_company"]
             self.fields["company"].help_text = "Немає потрібного підприємства? Попросіть адміністратора додати його."
+        if not can_manage_orders:
+            # «Знайдено кандидата» й «Виконано» веде адміністратор (оплата, гарантійний термін).
+            current = self.instance.status if self.instance and self.instance.pk else None
+            self.fields["status"].choices = [
+                (value, label) for value, label in self.fields["status"].choices
+                if value not in Vacancy.ORDER_STATUSES or value == current
+            ]
 
     def clean_opened_on(self):
         # Не вказали — вважаємо, що вакансію опублікували сьогодні.
@@ -395,3 +402,31 @@ class CustomStageForm(forms.ModelForm):
         if name.lower() in taken:
             raise forms.ValidationError("Колонка з такою назвою вже є.")
         return name
+
+
+class ReceiptForm(forms.Form):
+    """Квитанція про оплату замовлення."""
+
+    file = forms.FileField(label="Квитанція (PDF або фото)")
+    paid_on = forms.DateField(
+        label="Дата оплати", widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"), input_formats=["%Y-%m-%d"]
+    )
+    amount = forms.DecimalField(label="Сума, грн", required=False, min_value=0, max_digits=10, decimal_places=2)
+    note = forms.CharField(label="Примітка", required=False, max_length=255)
+
+    def clean_file(self):
+        import os
+
+        from .models import PaymentReceipt
+
+        upload = self.cleaned_data["file"]
+        ext = os.path.splitext(upload.name)[1].lower()
+        if ext not in PaymentReceipt.ALLOWED_TYPES:
+            raise forms.ValidationError("Додайте PDF або фото (JPG, PNG, WEBP, HEIC).")
+        if upload.size > PaymentReceipt.MAX_SIZE:
+            raise forms.ValidationError("Файл завеликий (максимум 10 МБ).")
+        return upload
+
+
+class GuaranteeForm(forms.Form):
+    guarantee_days = forms.IntegerField(label="Гарантійний термін, днів", min_value=1, max_value=365)

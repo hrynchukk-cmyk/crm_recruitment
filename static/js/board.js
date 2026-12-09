@@ -17,8 +17,9 @@
     });
   }
 
-  function showToast(text) {
+  function showToast(text, ok) {
     toast.textContent = text;
+    toast.classList.toggle("ok", !!ok);
     toast.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { toast.hidden = true; }, 6000);
@@ -80,6 +81,8 @@
           line.hidden = !(data.stage === "interview" && data.interview_display);
           card.classList.add("moved");
           setTimeout(function () { card.classList.remove("moved"); }, 900);
+          // Усі місця закрито — вакансія перейшла в «Знайдено кандидата».
+          if (data.vacancy_message) showToast(data.vacancy_message, true);
         })
         .catch(function (error) {
           placeholder.parentNode.insertBefore(card, placeholder);

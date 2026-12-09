@@ -7,6 +7,7 @@ from .models import (
     Candidate,
     Company,
     CustomStage,
+    PaymentReceipt,
     Vacancy,
     WorkUaSyncState,
 )
@@ -66,3 +67,10 @@ class CustomStageAdmin(admin.ModelAdmin):
 @admin.register(BoardTemplate)
 class BoardTemplateAdmin(admin.ModelAdmin):
     list_display = ["name", "created_by", "updated_at"]
+
+
+@admin.register(PaymentReceipt)
+class PaymentReceiptAdmin(admin.ModelAdmin):
+    list_display = ["file_name", "vacancy", "paid_on", "amount", "uploaded_by", "uploaded_at"]
+    exclude = ["data"]  # сам файл відкривається з блоку «Замовлення» на сторінці вакансії
+    readonly_fields = ["file_name", "content_type", "size", "uploaded_by", "uploaded_at"]
