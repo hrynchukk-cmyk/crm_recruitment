@@ -34,11 +34,17 @@ def change_stage(application: Application, new_stage: str, user=None, comment: s
     application.stage = new_stage
     application.stage_changed_at = timezone.now()
     fields = ["stage", "stage_changed_at", "updated_at"]
-    hired = keys_of_kind("hired")
-    if new_stage in hired and old_stage not in hired:
-        # Від цієї дати рахується гарантійний термін; адміністратор може її виправити в блоці «Замовлення».
+    hired = keys_of_kind("hired")  # «Стажування», «Вийшов на роботу» і власні колонки з цим етапом
+    if new_stage in hired and old_stage not in hired and not application.placement_completed_on:
+        # Перший день на підприємстві (зазвичай стажування): від нього рахується гарантійний термін.
+        # Перехід «Стажування» → «Вийшов на роботу» дату не змінює. Адміністратор може її виправити.
         application.started_on = timezone.localdate()
-        fields.append("started_on")
+        application.left_on = None
+        fields += ["started_on", "left_on"]
+    elif old_stage in hired and new_stage not in hired and application.started_on:
+        # Працівник пішов (або його перевели в інший статус) — фіксуємо, скільки він відпрацював.
+        application.left_on = timezone.localdate()
+        fields.append("left_on")
     application.save(update_fields=fields)
     ApplicationEvent.objects.create(
         application=application,

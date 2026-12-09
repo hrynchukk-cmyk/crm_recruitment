@@ -652,3 +652,36 @@ html:not(.js) .js-only { display: none; }
 .receipt-add summary { cursor: pointer; color: var(--primary); font-weight: 560; margin-bottom: 10px; }
 .receipt-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .board-toast.ok { background: var(--ok-50); color: #12542c; border-color: #c9ead6; }
+
+/* ---------- Окремо по кожному працевлаштованому кандидату ---------- */
+.stage-internship { background-color: #dff3f0; color: #0f6b5c; }
+.stage-quit { background-color: #f6e3e1; color: #8e2a22; }
+.order-rule { margin: 8px 0 12px; }
+.order-card.order-needs_replacement { border-left-color: var(--danger); }
+.order-needs_replacement .order-badge, .order-badge.order-needs_replacement { background-color: var(--danger-50); color: #ad2521; }
+.order-warning form { margin-top: 8px; }
+.placement-list { display: grid; gap: 12px; margin-bottom: 14px; }
+.placement { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
+.placement.placement-done { border-color: #c9ead6; background: #f7fcf9; }
+.placement.placement-failed { border-color: #f6d0cd; background: #fffafa; }
+.placement-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; margin-bottom: 10px; }
+.placement-badge { background-color: var(--primary-50); color: var(--primary); }
+.placement-done .placement-badge { background-color: #c6ecd4; color: #0f532b; }
+.placement-failed .placement-badge { background-color: var(--danger-50); color: #ad2521; }
+.placement-waiting_payment .placement-badge { background-color: var(--warning-50); color: #845300; }
+.placement-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px 24px; }
+.placement-dates { display: grid; gap: 6px; align-content: start; }
+.placement-date-row { display: flex; flex-wrap: wrap; gap: 8px 14px; }
+.placement-date-row label { display: grid; gap: 4px; font-size: .84rem; font-weight: 600; color: var(--text-2); }
+.placement-date-row input { max-width: 180px; }
+.placement-pay .order-check { display: flex; gap: 8px; align-items: baseline; margin-bottom: 6px; color: var(--text-2); }
+.placement-pay .order-check.ok { color: #12542c; }
+.placement-pay .order-check.ok .order-mark { color: var(--ok); }
+.order-term-form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.order-term-form .order-term { margin: 0; }
+.placement-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 3px 0; }
+.inline-bar { display: inline-block; width: 70px; margin: 0; vertical-align: middle; }
+.board-card-placement { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-size: .78rem; color: var(--text-2); }
+.board-card-placement .small-bar { flex-basis: 100%; max-width: none; margin: 0 0 2px; }
+.board-card-placement.placement-done { color: #12542c; }
+.board-card-placement.placement-failed { color: #ad2521; }

@@ -1,8 +1,11 @@
-"""Етап після пошуку: працівник вийшов на роботу → оплата і гарантійний термін → замовлення виконано.
+"""Етап після пошуку: окремо по кожному працевлаштованому кандидату — стажування, робота, гарантійний термін, оплата.
 
-- Вакансія переходить у «Знайдено кандидата», щойно на роботу вийшло стільки людей, скільки потрібно (headcount).
-- Замовлення виконано, коли є квитанція про оплату і кожен працівник відпрацював гарантійний термін
-  (за замовчуванням 30 днів, або інший узгоджений), рахуючи від дати виходу на роботу.
+- Працевлаштований кандидат (placement) — той, хто вже був на підприємстві: має перший день (`started_on`).
+  Його етап видно зі статусу: «Стажування», «Вийшов на роботу», «Звільнився».
+- Гарантійний термін рахується з першого дня (стажування), за замовчуванням 30 днів або узгоджений для вакансії.
+- Підприємство платить за кожного окремо: по кандидату виконано, коли є його квитанція і він відпрацював термін.
+- Вакансія переходить у «Знайдено кандидата», коли на підприємстві стільки людей, скільки потрібно,
+  і у «Виконано», коли виконано стільки кандидатів, скільки потрібно.
 """
 
 from __future__ import annotations
@@ -10,100 +13,112 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from django.db.models import Count, Max, OuterRef, Prefetch, Subquery
+from django.db.models import Count, Max, Prefetch
 from django.utils import timezone
 
-from .models import Application, PaymentReceipt, Vacancy
+from .models import Application, Vacancy
 from .stages import keys_of_kind
 from .templatetags.crm import uk_plural
 
 
 def hired_keys() -> list[str]:
-    """Статуси «вийшов на роботу»: вбудований і власні колонки з етапом «Вийшли на роботу»."""
+    """Статуси «на підприємстві»: «Стажування», «Вийшов на роботу» і власні колонки з етапом «Вийшли на роботу»."""
     return keys_of_kind("hired")
-
-
-def worker_start(application: Application) -> date:
-    if application.started_on:
-        return application.started_on
-    return timezone.localtime(application.stage_changed_at).date()
 
 
 def _days(n: int) -> str:
     return f"{n} {uk_plural(n, 'день', 'дні', 'днів')}"
 
 
+def _placements_queryset():
+    return (
+        Application.objects.filter(started_on__isnull=False)
+        .select_related("candidate")
+        .annotate(receipts_total=Count("receipts"), last_paid_on=Max("receipts__paid_on"))
+        .order_by("started_on", "pk")
+    )
+
+
 @dataclass
-class Worker:
+class Placement:
+    """Один працевлаштований кандидат: його етап, гарантійний термін і оплата."""
+
     application: Application
-    started_on: date
-    guarantee_end: date
-    worked_days: int
-    days_left: int
-
-    @property
-    def done(self) -> bool:
-        return self.days_left <= 0
-
-
-@dataclass
-class OrderStatus:
-    vacancy: Vacancy
-    workers: list[Worker]
+    guarantee_days: int
+    active: bool  # зараз на підприємстві (стажування чи робота)
     receipts_count: int
     paid_on: date | None
 
     @property
-    def guarantee_days(self) -> int:
-        return self.vacancy.guarantee_days
+    def started_on(self) -> date:
+        return self.application.started_on
+
+    @property
+    def left_on(self) -> date | None:
+        return None if self.active else (self.application.left_on or timezone.localdate())
+
+    @property
+    def guarantee_end(self) -> date:
+        return self.started_on + timedelta(days=self.guarantee_days)
+
+    @property
+    def worked_days(self) -> int:
+        end = timezone.localdate() if self.active else self.left_on
+        return max((end - self.started_on).days, 0)
+
+    @property
+    def days_left(self) -> int:
+        return max(self.guarantee_days - self.worked_days, 0)
+
+    @property
+    def served(self) -> bool:
+        return self.worked_days >= self.guarantee_days
 
     @property
     def paid(self) -> bool:
         return self.receipts_count > 0
 
     @property
-    def guarantee_end(self) -> date | None:
-        return max((w.guarantee_end for w in self.workers), default=None)
-
-    @property
-    def days_left(self) -> int:
-        return max((w.days_left for w in self.workers), default=0)
-
-    @property
-    def worked_ok(self) -> bool:
-        return bool(self.workers) and all(w.done for w in self.workers)
-
-    @property
     def done(self) -> bool:
-        return self.paid and self.worked_ok
+        return bool(self.application.placement_completed_on) or (self.paid and self.served)
+
+    @property
+    def failed(self) -> bool:
+        """Пішов, не відпрацювавши гарантійний термін — потрібна заміна."""
+        return not self.done and not self.active and not self.served
 
     @property
     def progress(self) -> int:
-        """Скільки відсотків гарантійного терміну вже минуло (за працівником, який вийшов останнім)."""
-        if not self.workers or not self.guarantee_days:
-            return 100 if self.workers else 0
-        worked = self.guarantee_days - self.days_left
-        return max(0, min(100, round(100 * worked / self.guarantee_days)))
+        if not self.guarantee_days:
+            return 100
+        return max(0, min(100, round(100 * self.worked_days / self.guarantee_days)))
 
     @property
     def state(self) -> str:
-        if self.vacancy.status == Vacancy.Status.COMPLETED:
-            return "done"
-        if not self.workers:
-            return "no_worker"
         if self.done:
             return "done"
-        if self.worked_ok:
+        if self.failed:
+            return "failed"
+        if self.served:
             return "waiting_payment"
         return "guarantee"
 
     @property
+    def label(self) -> str:
+        return {
+            "done": "Виконано",
+            "failed": "Пішов під час гарантійного терміну",
+            "waiting_payment": "Відпрацював — чекаємо оплату",
+            "guarantee": "Гарантійний термін триває",
+        }[self.state]
+
+    @property
     def guarantee_text(self) -> str:
-        if not self.workers:
-            return "—"
-        if self.worked_ok:
-            return f"відпрацьовано (до {self.guarantee_end:%d.%m.%Y})"
-        return f"залишилось {_days(self.days_left)} (до {self.guarantee_end:%d.%m.%Y})"
+        if self.served:
+            return f"відпрацював {_days(self.guarantee_days)} (до {self.guarantee_end:%d.%m.%Y})"
+        if not self.active:
+            return f"відпрацював {_days(self.worked_days)} з {self.guarantee_days}"
+        return f"{self.worked_days} з {self.guarantee_days} днів, залишилось {_days(self.days_left)}"
 
     @property
     def payment_text(self) -> str:
@@ -111,57 +126,98 @@ class OrderStatus:
             return "очікує оплати"
         return f"оплачено {self.paid_on:%d.%m.%Y}" if self.paid_on else "оплачено"
 
+
+@dataclass
+class OrderStatus:
+    """Підсумок по вакансії: скільки людей потрібно і скільки по кому вже виконано."""
+
+    vacancy: Vacancy
+    placements: list[Placement]
+
+    @property
+    def needed(self) -> int:
+        return max(self.vacancy.headcount, 1)
+
+    @property
+    def guarantee_days(self) -> int:
+        return self.vacancy.guarantee_days
+
+    @property
+    def done_count(self) -> int:
+        return sum(p.done for p in self.placements)
+
+    @property
+    def active_count(self) -> int:
+        return sum(p.active and not p.done for p in self.placements)
+
+    @property
+    def done(self) -> bool:
+        return self.done_count >= self.needed
+
+    @property
+    def missing(self) -> int:
+        """Скільки місць зараз ніким не закрито (хтось пішов і його ще не замінили)."""
+        return max(self.needed - self.done_count - self.active_count, 0)
+
+    @property
+    def state(self) -> str:
+        if self.vacancy.status == Vacancy.Status.COMPLETED or self.done:
+            return "done"
+        if self.missing:
+            return "needs_replacement"
+        if any(p.state == "waiting_payment" for p in self.placements):
+            return "waiting_payment"
+        return "guarantee"
+
     @property
     def label(self) -> str:
         return {
             "done": "Замовлення виконано",
-            "no_worker": "Немає працівника на роботі",
-            "waiting_payment": "Термін відпрацьовано — чекаємо оплату",
+            "needs_replacement": "Потрібна заміна",
+            "waiting_payment": "Чекаємо оплату",
             "guarantee": "Гарантійний термін триває",
         }[self.state]
 
+    @property
+    def summary(self) -> str:
+        return f"виконано по {self.done_count} з {self.needed}"
 
-def order_status(vacancy: Vacancy, hired: list[Application] | None = None,
-                 receipts_count: int | None = None, paid_on: date | None = None) -> OrderStatus:
-    if hired is None:
-        hired = list(vacancy.applications.filter(stage__in=hired_keys()).select_related("candidate"))
-    if receipts_count is None:
-        stats = vacancy.receipts.aggregate(n=Count("pk"), last=Max("paid_on"))
-        receipts_count, paid_on = stats["n"], stats["last"]
-    today = timezone.localdate()
-    workers = []
-    for application in sorted(hired, key=worker_start):
-        started = worker_start(application)
-        end = started + timedelta(days=vacancy.guarantee_days)
-        workers.append(Worker(application, started, end, max((today - started).days, 0), (end - today).days))
-    return OrderStatus(vacancy, workers, receipts_count or 0, paid_on)
+
+def placements(vacancy: Vacancy, applications=None) -> list[Placement]:
+    hired = set(hired_keys())
+    applications = applications if applications is not None else list(_placements_queryset().filter(vacancy=vacancy))
+    return [
+        Placement(a, vacancy.guarantee_days, a.stage in hired, getattr(a, "receipts_total", 0) or 0,
+                  getattr(a, "last_paid_on", None))
+        for a in applications
+    ]
+
+
+def order_status(vacancy: Vacancy, applications=None) -> OrderStatus:
+    return OrderStatus(vacancy, placements(vacancy, applications))
 
 
 def with_order_data(vacancies):
-    """Для списку вакансій: працівники та оплата одним запитом (без завантаження самих файлів квитанцій)."""
-    receipts = PaymentReceipt.objects.filter(vacancy=OuterRef("pk")).values("vacancy")
-    return vacancies.prefetch_related(
-        Prefetch(
-            "applications",
-            queryset=Application.objects.filter(stage__in=hired_keys()).select_related("candidate"),
-            to_attr="hired_apps",
-        )
-    ).annotate(
-        receipts_total=Subquery(receipts.annotate(n=Count("pk")).values("n")[:1]),
-        last_paid_on=Subquery(receipts.annotate(d=Max("paid_on")).values("d")[:1]),
-    )
+    """Для списку вакансій: працевлаштовані кандидати з оплатами одним запитом (без самих файлів квитанцій)."""
+    return vacancies.prefetch_related(Prefetch("applications", queryset=_placements_queryset(), to_attr="placement_apps"))
 
 
 def status_from_annotated(vacancy: Vacancy) -> OrderStatus:
-    return order_status(vacancy, vacancy.hired_apps, vacancy.receipts_total or 0, vacancy.last_paid_on)
+    return order_status(vacancy, vacancy.placement_apps)
+
+
+def placement_map(vacancy: Vacancy) -> dict[int, Placement]:
+    """Для дошки: стан гарантійного терміну й оплати на картках працевлаштованих кандидатів."""
+    return {p.application.pk: p for p in placements(vacancy)}
 
 
 def mark_found_if_filled(vacancy: Vacancy) -> bool:
-    """Вийшло на роботу стільки людей, скільки потрібно → вакансія переходить у «Знайдено кандидата»."""
+    """На підприємстві (стажування чи робота) стільки людей, скільки потрібно → «Знайдено кандидата»."""
     if vacancy.status not in (Vacancy.Status.OPEN, Vacancy.Status.PAUSED):
         return False
-    hired = vacancy.applications.filter(stage__in=hired_keys()).count()
-    if hired and hired >= max(vacancy.headcount, 1):
+    on_site = vacancy.applications.filter(stage__in=hired_keys()).count()
+    done = vacancy.applications.filter(placement_completed_on__isnull=False).exclude(stage__in=hired_keys()).count()
+    if on_site and on_site + done >= max(vacancy.headcount, 1):
         vacancy.status = Vacancy.Status.FOUND
         vacancy.save()
         return True
@@ -169,10 +225,16 @@ def mark_found_if_filled(vacancy: Vacancy) -> bool:
 
 
 def complete_if_done(vacancy: Vacancy) -> bool:
-    """Оплачено і гарантійний термін відпрацьовано → «Виконано»."""
+    """Позначає виконаних кандидатів (оплачено + відпрацював); вакансія «Виконано», коли їх стільки, скільки потрібно."""
     if vacancy.status != Vacancy.Status.FOUND:
         return False
-    if order_status(vacancy).done:
+    today = timezone.localdate()
+    status = order_status(vacancy)
+    for p in status.placements:
+        if not p.application.placement_completed_on and p.paid and p.served:
+            p.application.placement_completed_on = today
+            p.application.save(update_fields=["placement_completed_on", "updated_at"])
+    if status.done:
         vacancy.status = Vacancy.Status.COMPLETED
         vacancy.save()
         return True
@@ -180,5 +242,5 @@ def complete_if_done(vacancy: Vacancy) -> bool:
 
 
 def refresh_orders() -> int:
-    """Переводить у «Виконано» всі знайдені вакансії, де вже є оплата і минув гарантійний термін."""
+    """Оновлює всі знайдені вакансії: виконані кандидати й вакансії (сторінки та фоновий процес worker)."""
     return sum(complete_if_done(v) for v in Vacancy.objects.filter(status=Vacancy.Status.FOUND))
