@@ -93,6 +93,12 @@
         form.classList.add("busy");
       });
     });
+    // Небезпечні дії (видалити, повернути в пошук) — з підтвердженням.
+    document.querySelectorAll("form[data-confirm]").forEach(function (form) {
+      form.addEventListener("submit", function (event) {
+        if (!window.confirm(form.getAttribute("data-confirm"))) event.preventDefault();
+      });
+    });
     // Меню «⋯»: розгортається в той бік, де є місце; закривається кліком поза ним або клавішею Esc.
     document.querySelectorAll("details[data-menu]").forEach(function (menu) {
       menu.addEventListener("toggle", function () {

@@ -49,12 +49,7 @@
   });
   list.addEventListener("drop", function (event) { event.preventDefault(); });
 
-  // Підтвердження для видалення колонки чи вигляду.
-  document.querySelectorAll("form[data-confirm]").forEach(function (form) {
-    form.addEventListener("submit", function (event) {
-      if (!window.confirm(form.getAttribute("data-confirm"))) event.preventDefault();
-    });
-  });
+  // Підтвердження видалення колонки чи вигляду — у base.html (form[data-confirm]).
 
   // Нова колонка: зберігаємо одразу й додаємо в список (увімкненою), не втрачаючи вже змінений порядок.
   var addForm = document.querySelector("form[data-add-column]");

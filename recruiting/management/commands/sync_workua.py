@@ -13,6 +13,7 @@ from recruiting.integrations.workua import (
     sync_one,
 )
 from recruiting.models import Vacancy
+from recruiting.orders import refresh_orders
 
 logger = logging.getLogger("recruiting.workua.sync")
 
@@ -52,6 +53,13 @@ class Command(BaseCommand):
         warned_disabled = False
         while True:
             close_old_connections()
+            try:
+                # Замовлення, де вже є оплата і минув гарантійний термін, — у «Виконано» (навіть без Work.ua).
+                completed = refresh_orders()
+                if completed:
+                    self.stdout.write(f"Замовлень виконано: {completed}.")
+            except (OperationalError, ProgrammingError):
+                pass  # база ще не готова — нижче буде повідомлення
             try:
                 if not is_enabled():
                     if not warned_disabled:

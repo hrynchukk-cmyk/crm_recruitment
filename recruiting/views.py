@@ -18,7 +18,9 @@ from .forms import (
     ImportForm,
     NoteForm,
     NoteInlineForm,
+    ReceiptForm,
     CustomStageForm,
+    GuaranteeForm,
     StageForm,
     TeamUserForm,
     TransferImportForm,
@@ -33,13 +35,22 @@ from .models import (
     Candidate,
     Company,
     CustomStage,
+    PaymentReceipt,
     Vacancy,
     workua_expiring_q,
     workua_inactive_q,
 )
 from .roles import is_admin, role_label
+from .orders import (
+    complete_if_done,
+    mark_found_if_filled,
+    order_status,
+    refresh_orders,
+    status_from_annotated,
+    with_order_data,
+)
 from .services import add_note, attach_candidate, change_stage, find_existing_candidate
-from .stages import KIND_LABELS, active_keys, all_stages, board_columns, get_stage, stage_map
+from .stages import KIND_LABELS, active_keys, all_stages, board_columns, get_stage, keys_of_kind, stage_map
 from .stages import is_valid as stage_is_valid
 from .transfer import MAX_SIZE as TRANSFER_MAX_SIZE, TransferError, current_counts, export_data, import_data
 
@@ -75,6 +86,12 @@ def _channel_count(channel: str, *, new_only: bool = False) -> Count:
 @permission_required("recruiting.view_vacancy", raise_exception=True)
 def vacancy_list(request):
     status = request.GET.get("status", Vacancy.Status.OPEN)
+    admin = is_admin(request.user)
+    # «Знайдено кандидата» й «Виконано» — етап після пошуку, його бачить лише адміністратор.
+    if not admin and status in Vacancy.ORDER_STATUSES:
+        status = Vacancy.Status.OPEN
+    if admin and status in (Vacancy.Status.FOUND, "all"):
+        refresh_orders()
     C = Application.Channel
     vacancies = Vacancy.objects.select_related("company", "recruiter").annotate(
         responses=_channel_count(C.RESPONSE),
@@ -84,10 +101,15 @@ def vacancy_list(request):
         sourced=_channel_count(C.SOURCED),
         sourced_new=_channel_count(C.SOURCED, new_only=True),
         interviews=Count("applications", filter=Q(applications__stage=Application.Stage.INTERVIEW)),
-        hired=Count("applications", filter=Q(applications__stage=Application.Stage.HIRED)),
+        hired=Count("applications", filter=Q(applications__stage__in=keys_of_kind("hired"))),
     ).order_by("status", "-created_at", "-pk")  # явно: запит з підрахунками не бере сортування з моделі
+    if not admin:
+        vacancies = vacancies.exclude(status__in=Vacancy.ORDER_STATUSES)
     if status != "all":
         vacancies = vacancies.filter(status=status)
+    order_view = status in Vacancy.ORDER_STATUSES
+    if order_view:
+        vacancies = with_order_data(vacancies.order_by("-found_on", "-pk"))
     if request.GET.get("mine"):
         vacancies = vacancies.filter(recruiter=request.user)
     unassigned_only = request.GET.get("company") == "none"
@@ -102,13 +124,22 @@ def vacancy_list(request):
     else:
         workua_filter = ""
     open_vacancies = Vacancy.objects.filter(status=Vacancy.Status.OPEN)
+    rows = [(v, status_from_annotated(v)) for v in vacancies] if order_view else None
+    order_counts = dict(
+        Vacancy.objects.filter(status__in=Vacancy.ORDER_STATUSES).values_list("status").annotate(n=Count("pk"))
+    ) if admin else {}
     return render(
         request,
         "recruiting/vacancy_list.html",
         {
             "vacancies": vacancies,
+            "order_rows": rows,
+            "order_counts": order_counts,
             "status": status,
-            "statuses": Vacancy.Status.choices,
+            "statuses": [
+                (value, label, order_counts.get(value)) for value, label in Vacancy.Status.choices
+                if admin or value not in Vacancy.ORDER_STATUSES
+            ],
             "unassigned_only": unassigned_only,
             "unassigned_count": Vacancy.objects.filter(company__isnull=True).exclude(status=Vacancy.Status.CLOSED).count(),
             "workua_filter": workua_filter,
@@ -203,6 +234,7 @@ def vacancy_form(request, pk=None):
         instance=vacancy,
         initial=None if vacancy else {"recruiter": request.user},
         can_add_company=request.user.has_perm("recruiting.add_company"),
+        can_manage_orders=is_admin(request.user),
     )
     if request.method == "POST" and form.is_valid():
         vacancy = form.save()
@@ -210,6 +242,18 @@ def vacancy_form(request, pk=None):
         # Після збереження — на вкладку «Вакансії», на фільтр зі статусом цієї вакансії, з підсвіченим рядком.
         return redirect(f"{reverse('recruiting:vacancy_list')}?status={vacancy.status}&saved={vacancy.pk}")
     return render(request, "recruiting/vacancy_form.html", {"form": form, "vacancy": vacancy})
+
+
+def _order_context(request, vacancy) -> dict:
+    """Блок «Замовлення» (працівник, гарантійний термін, оплата) — для адміністратора на етапі після пошуку."""
+    if not (vacancy.is_order_stage and is_admin(request.user)):
+        return {}
+    complete_if_done(vacancy)
+    return {
+        "order": order_status(vacancy),
+        "receipts": vacancy.receipts.defer("data"),
+        "receipt_form": ReceiptForm(initial={"paid_on": timezone.localdate()}),
+    }
 
 
 @login_required
@@ -292,6 +336,7 @@ def vacancy_detail(request, pk):
             "view": view,
             "columns": columns,
             "board_templates": BoardTemplate.objects.all() if view == "board" else [],
+            **_order_context(request, vacancy),
         },
     )
 
@@ -446,6 +491,12 @@ def application_stage(request, pk):
         comment = f"Співбесіда: {when}" + (f"\n{comment}" if comment else "")
 
     changed = change_stage(application, new_stage, user=request.user, comment=comment)
+    vacancy_message = ""
+    if changed and mark_found_if_filled(application.vacancy):
+        vacancy_message = (
+            f"Вакансію «{application.vacancy.title}» перенесено в «Знайдено кандидата»: усі місця закрито. "
+            "Далі оплату й гарантійний термін веде адміністратор."
+        )
     if wants_json:
         interview = timezone.localtime(application.interview_at) if application.interview_at else None
         return JsonResponse({
@@ -454,7 +505,10 @@ def application_stage(request, pk):
             "label": application.get_stage_display(),
             "interview_at": interview.isoformat() if interview else "",
             "interview_display": interview.strftime("%d.%m %H:%M") if interview else "",
+            "vacancy_message": vacancy_message,
         })
+    if vacancy_message:
+        messages.info(request, vacancy_message)
     if changed:
         messages.success(request, f"{application.candidate}: статус «{application.get_stage_display()}».")
     elif comment:
@@ -793,3 +847,102 @@ def board_template_delete(request, pk):
         f"Вигляд «{template.name}» видалено" + (f"; {count} вакансій тепер показують усі статуси." if count else "."),
     )
     return redirect(_back(request, reverse("recruiting:vacancy_list")))
+
+
+# --------------------------------------------------------------------------- замовлення (етап після пошуку)
+
+
+@admin_required
+@require_POST
+def vacancy_receipt_upload(request, pk):
+    """Квитанція про оплату. Щойно є оплата й минув гарантійний термін — замовлення виконано."""
+    vacancy = get_object_or_404(Vacancy, pk=pk)
+    form = ReceiptForm(request.POST, request.FILES)
+    if form.is_valid():
+        import os
+
+        upload = form.cleaned_data["file"]
+        ext = os.path.splitext(upload.name)[1].lower()
+        PaymentReceipt.objects.create(
+            vacancy=vacancy,
+            file_name=os.path.basename(upload.name)[:255],
+            content_type=PaymentReceipt.ALLOWED_TYPES[ext],
+            size=upload.size,
+            data=upload.read(),
+            paid_on=form.cleaned_data["paid_on"],
+            amount=form.cleaned_data["amount"],
+            note=form.cleaned_data["note"],
+            uploaded_by=request.user,
+        )
+        messages.success(request, "Квитанцію додано.")
+        if complete_if_done(vacancy):
+            messages.success(request, f"Замовлення «{vacancy.title}» виконано: оплачено і гарантійний термін відпрацьовано.")
+    else:
+        for errors in form.errors.values():
+            for error in errors:
+                messages.error(request, error)
+    return redirect(vacancy.get_absolute_url() + "#order")
+
+
+@admin_required
+def vacancy_receipt_file(request, pk, receipt_pk):
+    receipt = get_object_or_404(PaymentReceipt, pk=receipt_pk, vacancy_id=pk)
+    response = HttpResponse(bytes(receipt.data), content_type=receipt.content_type)
+    # PDF і фото відкриваються в браузері; інші дозволені типи (HEIC) — завантажуються.
+    inline = receipt.content_type in {"application/pdf", "image/jpeg", "image/png", "image/webp"}
+    from urllib.parse import quote
+
+    response["Content-Disposition"] = (
+        f"{'inline' if inline else 'attachment'}; filename*=UTF-8''{quote(receipt.file_name)}"
+    )
+    response["X-Content-Type-Options"] = "nosniff"
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
+@admin_required
+@require_POST
+def vacancy_receipt_delete(request, pk, receipt_pk):
+    receipt = get_object_or_404(PaymentReceipt.objects.defer("data"), pk=receipt_pk, vacancy_id=pk)
+    receipt.delete()
+    messages.success(request, f"Квитанцію «{receipt.file_name}» видалено.")
+    return redirect(reverse("recruiting:vacancy_detail", args=[pk]) + "#order")
+
+
+@admin_required
+@require_POST
+def vacancy_guarantee(request, pk):
+    """Гарантійний термін і дати виходу на роботу (якщо людина вийшла не того дня, коли їй змінили статус)."""
+    vacancy = get_object_or_404(Vacancy, pk=pk)
+    form = GuaranteeForm(request.POST)
+    if not form.is_valid():
+        messages.error(request, "Гарантійний термін — від 1 до 365 днів.")
+        return redirect(vacancy.get_absolute_url() + "#order")
+    vacancy.guarantee_days = form.cleaned_data["guarantee_days"]
+    vacancy.save(update_fields=["guarantee_days", "updated_at"])
+    from datetime import date
+
+    for application in vacancy.applications.filter(stage__in=keys_of_kind("hired")):
+        raw = request.POST.get(f"started_{application.pk}", "")
+        try:
+            started = date.fromisoformat(raw) if raw else None
+        except ValueError:
+            started = None
+        if started and started != application.started_on:
+            application.started_on = started
+            application.save(update_fields=["started_on", "updated_at"])
+    messages.success(request, "Гарантійний термін збережено.")
+    if complete_if_done(vacancy):
+        messages.success(request, f"Замовлення «{vacancy.title}» виконано: оплачено і гарантійний термін відпрацьовано.")
+    return redirect(vacancy.get_absolute_url() + "#order")
+
+
+@admin_required
+@require_POST
+def vacancy_reopen(request, pk):
+    """Працівник пішов під час гарантійного терміну — повертаємо вакансію в пошук (заміна)."""
+    vacancy = get_object_or_404(Vacancy, pk=pk)
+    vacancy.status = Vacancy.Status.OPEN
+    vacancy.save()
+    messages.success(request, f"Вакансію «{vacancy.title}» повернуто в пошук (статус «Відкрита»).")
+    return redirect(vacancy.get_absolute_url())

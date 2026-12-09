@@ -163,6 +163,9 @@ def import_csv(vacancy: Vacancy, data: bytes, *, default_channel: str, user=None
             result.created += 1
         else:
             result.already_present += 1
+    from .orders import mark_found_if_filled
+
+    mark_found_if_filled(vacancy)  # якщо в таблиці вже всі «вийшли на роботу»
     return result
 
 

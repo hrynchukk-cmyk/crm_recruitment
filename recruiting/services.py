@@ -28,10 +28,18 @@ def change_stage(application: Application, new_stage: str, user=None, comment: s
         if comment:
             add_note(application, comment, user)
         return False
+    from .stages import keys_of_kind
+
     old_stage = application.stage
     application.stage = new_stage
     application.stage_changed_at = timezone.now()
-    application.save(update_fields=["stage", "stage_changed_at", "updated_at"])
+    fields = ["stage", "stage_changed_at", "updated_at"]
+    hired = keys_of_kind("hired")
+    if new_stage in hired and old_stage not in hired:
+        # Від цієї дати рахується гарантійний термін; адміністратор може її виправити в блоці «Замовлення».
+        application.started_on = timezone.localdate()
+        fields.append("started_on")
+    application.save(update_fields=fields)
     ApplicationEvent.objects.create(
         application=application,
         kind=ApplicationEvent.Kind.STAGE,
