@@ -364,7 +364,9 @@ class Application(models.Model):
         INTERVIEW = "interview", "Запрошено на співбесіду"
         NO_SHOW = "no_show", "Не прийшов на співбесіду"
         PASSED = "passed", "Пройшов співбесіду"
+        INTERNSHIP = "internship", "Стажування"  # перший день на підприємстві — з нього рахується гарантійний термін
         HIRED = "hired", "Вийшов на роботу"
+        QUIT = "quit", "Звільнився"  # вийшов на роботу, а потім пішов
         RESERVE = "reserve", "Резерв"
         REJECTED_BY_US = "rejected_by_us", "Не підходить"
         REJECTED_BY_CANDIDATE = "rejected_by_candidate", "Не актуально"
@@ -381,7 +383,9 @@ class Application(models.Model):
         Stage.PASSED,
     ]
     CLOSED_STAGES = [
+        Stage.INTERNSHIP,
         Stage.HIRED,
+        Stage.QUIT,
         Stage.RESERVE,
         Stage.REJECTED_BY_US,
         Stage.REJECTED_BY_CANDIDATE,
@@ -418,8 +422,17 @@ class Application(models.Model):
     cover_letter = models.TextField("супровідний лист", blank=True)
     interview_at = models.DateTimeField("дата співбесіди", null=True, blank=True)
     started_on = models.DateField(
-        "вийшов на роботу", null=True, blank=True,
-        help_text="Від цієї дати рахується гарантійний термін. Ставиться сам, коли кандидата переводять у «Вийшов на роботу».",
+        "перший день на підприємстві", null=True, blank=True,
+        help_text="Від цієї дати (зазвичай перший день стажування) рахується гарантійний термін. "
+        "Ставиться сама, коли кандидата переводять у «Стажування» чи «Вийшов на роботу».",
+    )
+    left_on = models.DateField(
+        "звільнився", null=True, blank=True,
+        help_text="Ставиться сама, коли працівника переводять із «Стажування» / «Вийшов на роботу» в інший статус.",
+    )
+    placement_completed_on = models.DateField(
+        "виконано по кандидату", null=True, blank=True,
+        help_text="Оплачено і гарантійний термін відпрацьовано — за цього працівника замовлення виконано.",
     )
     applied_at = models.DateTimeField("дата відгуку / додавання", null=True, blank=True)
     stage_changed_at = models.DateTimeField("статус змінено", auto_now_add=True)
@@ -493,7 +506,7 @@ class ApplicationEvent(models.Model):
 
 
 class PaymentReceipt(models.Model):
-    """Квитанція про оплату замовлення (вакансії). Файл зберігається в базі: на Railway диск сервісу не постійний."""
+    """Квитанція про оплату за працевлаштованого кандидата. Файл зберігається в базі: на Railway диск сервісу не постійний."""
 
     MAX_SIZE = 10 * 1024 * 1024
     ALLOWED_TYPES = {
@@ -506,6 +519,11 @@ class PaymentReceipt(models.Model):
     }
 
     vacancy = models.ForeignKey(Vacancy, on_delete=models.CASCADE, related_name="receipts", verbose_name="вакансія")
+    # Підприємство платить за кожного працевлаштованого окремо — квитанція належить конкретному кандидату.
+    application = models.ForeignKey(
+        "Application", on_delete=models.CASCADE, related_name="receipts", null=True, blank=True,
+        verbose_name="кандидат на вакансії",
+    )
     file_name = models.CharField("файл", max_length=255)
     content_type = models.CharField("тип файлу", max_length=50)
     size = models.PositiveIntegerField("розмір, байт", default=0)

@@ -1638,7 +1638,11 @@ class AddedStageTests(BaseTestCase):
 
 
 class OrderTrackingTests(BaseTestCase):
-    """Після працевлаштування: «Знайдено кандидата» → оплата + гарантійний термін → «Виконано» (лише для адміністратора)."""
+    """Після працевлаштування — окремо по кожному кандидату: стажування/робота, гарантійний термін, оплата.
+
+    Вакансія: «Знайдено кандидата», коли на підприємстві стільки людей, скільки потрібно; «Виконано», коли
+    по стількох кандидатах є оплата і відпрацьований термін (з першого дня стажування). Лише для адміністратора.
+    """
 
     PDF = b"%PDF-1.4\n% receipt\n"
 
@@ -1655,113 +1659,153 @@ class OrderTrackingTests(BaseTestCase):
         self.ivan, _ = attach_candidate(self.vacancy, Candidate.objects.create(full_name="Іван Комірник", phone="0671112233"))
         self.olha, _ = attach_candidate(self.vacancy, Candidate.objects.create(full_name="Ольга"))
 
-    def hire(self, application, client_user=None):
-        self.client.force_login(client_user or self.user)
+    def move(self, application, stage, user=None):
+        self.client.force_login(user or self.user)
         return self.client.post(reverse("recruiting:application_stage", args=[application.pk]),
-                                {"stage": "hired", "comment": "Вийшов"}, HTTP_X_REQUESTED_WITH="fetch")
+                                {"stage": stage}, HTTP_X_REQUESTED_WITH="fetch")
 
-    def upload(self, name="receipt.pdf", content=None, **extra):
+    def upload(self, application, name="receipt.pdf", content=None, **extra):
         from django.core.files.uploadedfile import SimpleUploadedFile
 
         self.client.force_login(self.admin)
-        data = {"file": SimpleUploadedFile(name, content or self.PDF), "paid_on": self.today.isoformat(), **extra}
+        data = {"file": SimpleUploadedFile(name, content or self.PDF), "paid_on": self.today.isoformat(),
+                "application": application.pk, **extra}
         return self.client.post(reverse("recruiting:vacancy_receipt_upload", args=[self.vacancy.pk]), data, follow=True)
 
-    def set_start(self, application, days_ago, guarantee_days=30):
+    def set_dates(self, guarantee_days=30, **dates):
+        """dates: started_<id>=днів тому, left_<id>=днів тому."""
         self.client.force_login(self.admin)
-        return self.client.post(reverse("recruiting:vacancy_guarantee", args=[self.vacancy.pk]), {
-            "guarantee_days": guarantee_days, f"started_{application.pk}": self.ago(days_ago).isoformat()}, follow=True)
+        data = {"guarantee_days": guarantee_days}
+        data.update({key: self.ago(days).isoformat() for key, days in dates.items()})
+        return self.client.post(reverse("recruiting:vacancy_guarantee", args=[self.vacancy.pk]), data, follow=True)
 
-    def test_hire_moves_vacancy_to_found(self):
-        response = self.hire(self.ivan)
-        self.assertIn("Знайдено кандидата", response.json()["vacancy_message"])
+    def order(self):
+        from .orders import order_status
+
         self.vacancy.refresh_from_db()
-        self.ivan.refresh_from_db()
-        self.assertEqual((self.vacancy.status, self.vacancy.found_on), ("found", self.today))
-        self.assertEqual(self.ivan.started_on, self.today)
+        return order_status(self.vacancy)
 
-    def test_all_places_must_be_filled(self):
+    def test_internship_starts_guarantee_and_moves_vacancy_to_found(self):
+        response = self.move(self.ivan, "internship")
+        self.assertIn("Знайдено кандидата", response.json()["vacancy_message"])
+        self.ivan.refresh_from_db()
+        self.assertEqual((self.ivan.started_on, self.ivan.left_on), (self.today, None))
+        self.assertEqual((self.vacancy.__class__.objects.get(pk=self.vacancy.pk).status), "found")
+        # Стажування → Вийшов на роботу: перший день (початок гарантійного терміну) не змінюється.
+        Application.objects.filter(pk=self.ivan.pk).update(started_on=self.ago(5))
+        self.move(self.ivan, "hired")
+        self.ivan.refresh_from_db()
+        self.assertEqual(self.ivan.started_on, self.ago(5))
+        (placement,) = self.order().placements
+        self.assertEqual((placement.worked_days, placement.days_left, placement.active), (5, 25, True))
+
+    def test_each_candidate_tracked_separately(self):
         self.vacancy.headcount = 2
         self.vacancy.save()
-        self.assertEqual(self.hire(self.ivan).json()["vacancy_message"], "")
-        self.vacancy.refresh_from_db()
-        self.assertEqual(self.vacancy.status, "open")
-        self.hire(self.olha)
-        self.vacancy.refresh_from_db()
+        self.assertEqual(self.move(self.ivan, "hired").json()["vacancy_message"], "")  # потрібно двоє
+        self.move(self.olha, "internship")
+        self.set_dates(**{f"started_{self.ivan.pk}": 40, f"started_{self.olha.pk}": 3})
+        order = self.order()
         self.assertEqual(self.vacancy.status, "found")
+        by_name = {p.application.candidate.full_name: p for p in order.placements}
+        self.assertEqual(by_name["Іван Комірник"].state, "waiting_payment")  # відпрацював, не оплачено
+        self.assertEqual(by_name["Ольга"].state, "guarantee")  # стажування, 3 з 30
+        self.assertEqual(by_name["Ольга"].application.stage_label, "Стажування")
+        # Оплата за Івана — по ньому виконано, але вакансія ще ні: Ольга на гарантії.
+        response = self.upload(self.ivan, amount="8000")
+        self.assertContains(response, "Квитанцію за «Іван Комірник» додано")
+        order = self.order()
+        self.assertEqual((order.done_count, order.needed, self.vacancy.status), (1, 2, "found"))
+        self.ivan.refresh_from_db()
+        self.assertEqual(self.ivan.placement_completed_on, self.today)
+        # Ольга відпрацювала й за неї оплатили — вакансія «Виконано».
+        self.set_dates(**{f"started_{self.olha.pk}": 30})
+        self.upload(self.olha)
+        self.assertEqual(self.order().vacancy.status, "completed")
+
+    def test_left_during_guarantee_needs_replacement(self):
+        self.move(self.ivan, "hired")
+        self.set_dates(**{f"started_{self.ivan.pk}": 10})
+        self.move(self.ivan, "quit")
+        self.ivan.refresh_from_db()
+        self.assertEqual(self.ivan.left_on, self.today)
+        order = self.order()
+        (placement,) = order.placements
+        self.assertEqual((placement.state, placement.worked_days, order.state, order.missing), ("failed", 10, "needs_replacement", 1))
+        self.client.force_login(self.admin)
+        page = self.client.get(self.vacancy.get_absolute_url())
+        self.assertContains(page, "Не вистачає 1 працівника")
+        self.assertContains(page, "Пішов під час гарантійного терміну")
+        # Знайшли заміну — нова людина на стажуванні, місце знову закрите.
+        self.move(self.olha, "internship")
+        self.assertEqual(self.order().missing, 0)
+
+    def test_left_after_guarantee_still_counts(self):
+        self.move(self.ivan, "hired")
+        self.set_dates(**{f"started_{self.ivan.pk}": 45})
+        self.move(self.ivan, "quit")  # пішов уже після місяця роботи
+        self.upload(self.ivan)
+        self.assertEqual(self.order().vacancy.status, "completed")
+
+    def test_paid_first_then_guarantee_passes(self):
+        from .orders import refresh_orders
+
+        self.move(self.ivan, "internship")
+        self.upload(self.ivan)
+        self.assertEqual(self.order().vacancy.status, "found")  # оплачено, але працює лише день
+        Application.objects.filter(pk=self.ivan.pk).update(started_on=self.ago(30))
+        self.assertEqual(refresh_orders(), 1)  # так робить фоновий процес і сторінка зі списком
+        self.assertEqual(self.order().vacancy.status, "completed")
+
+    def test_agreed_guarantee_term(self):
+        self.move(self.ivan, "hired")
+        self.upload(self.ivan)
+        self.set_dates(guarantee_days=14, **{f"started_{self.ivan.pk}": 14})
+        self.assertEqual((self.order().vacancy.status, self.vacancy.guarantee_days), ("completed", 14))
 
     def test_custom_hired_column_also_counts(self):
         self.client.force_login(self.user)
         key = self.client.post(reverse("recruiting:stage_create"), {"name": "Оформлено", "kind": "hired", "color": "green"},
                                HTTP_X_REQUESTED_WITH="fetch").json()["key"]
-        self.client.post(reverse("recruiting:application_stage", args=[self.ivan.pk]), {"stage": key})
-        self.vacancy.refresh_from_db()
-        self.assertEqual(self.vacancy.status, "found")
+        self.move(self.ivan, key)
+        self.assertEqual(self.order().vacancy.status, "found")
 
     def test_order_section_is_admin_only(self):
-        self.hire(self.ivan)
-        # Рекрутер: немає вкладок і вакансії в списках, немає блоку «Замовлення», не може вибрати ці статуси у формі.
+        self.move(self.ivan, "internship")
         self.client.force_login(self.user)
         listing = self.client.get(reverse("recruiting:vacancy_list"), {"status": "found"})
         self.assertEqual(listing.context["status"], "open")
         self.assertNotIn("found", [s for s, _, _ in listing.context["statuses"]])
         self.assertNotContains(self.client.get(reverse("recruiting:vacancy_list"), {"status": "all"}), "Оператор лінії")
-        self.assertNotContains(self.client.get(self.vacancy.get_absolute_url()), 'id="order"')
+        page = self.client.get(self.vacancy.get_absolute_url(), {"view": "board"})
+        self.assertNotContains(page, 'id="order"')
+        self.assertNotContains(page, "board-card-placement")
         form = self.client.get(reverse("recruiting:vacancy_create")).context["form"]
         self.assertNotIn("found", [v for v, _ in form.fields["status"].choices])
         for name in ("vacancy_receipt_upload", "vacancy_guarantee", "vacancy_reopen"):
             self.assertEqual(self.client.post(reverse(f"recruiting:{name}", args=[self.vacancy.pk])).status_code, 403)
-        # Адміністратор бачить вкладку з даними замовлення і блок на сторінці вакансії.
         self.client.force_login(self.admin)
         listing = self.client.get(reverse("recruiting:vacancy_list"), {"status": "found"})
         (vacancy, order), = listing.context["order_rows"]
-        self.assertEqual((vacancy, order.state, order.days_left), (self.vacancy, "guarantee", 30))
+        self.assertEqual((vacancy, order.state, order.summary), (self.vacancy, "guarantee", "виконано по 0 з 1"))
+        self.assertContains(listing, "Стажування")
         self.assertContains(listing, "очікує оплати")
-        self.assertContains(listing, 'chip-order active')
-        page = self.client.get(self.vacancy.get_absolute_url())
+        page = self.client.get(self.vacancy.get_absolute_url(), {"view": "board"})
         self.assertContains(page, 'id="order"')
-        self.assertContains(page, "Іван Комірник")
-        self.assertContains(page, "Відпрацював 0 днів з 30")
-
-    def test_completed_after_payment_and_guarantee(self):
-        self.hire(self.ivan)
-        self.set_start(self.ivan, days_ago=31)
-        self.vacancy.refresh_from_db()
-        self.assertEqual(self.vacancy.status, "found")  # термін минув, але оплати ще немає
-        response = self.upload(amount="12000", note="рахунок №7")
-        self.assertContains(response, "Замовлення «Оператор лінії» виконано")
-        self.vacancy.refresh_from_db()
-        self.assertEqual((self.vacancy.status, self.vacancy.completed_on), ("completed", self.today))
-        listing = self.client.get(reverse("recruiting:vacancy_list"), {"status": "completed"})
-        self.assertContains(listing, "Замовлення виконано")
-
-    def test_paid_first_then_guarantee_passes(self):
-        from .orders import refresh_orders
-
-        self.hire(self.ivan)
-        self.upload()
-        self.vacancy.refresh_from_db()
-        self.assertEqual(self.vacancy.status, "found")  # оплачено, але працює лише день
-        Application.objects.filter(pk=self.ivan.pk).update(started_on=self.ago(30))  # минув місяць
-        self.assertEqual(refresh_orders(), 1)  # так робить фоновий процес і сторінка зі списком
-        self.vacancy.refresh_from_db()
-        self.assertEqual(self.vacancy.status, "completed")
-
-    def test_agreed_guarantee_term(self):
-        self.hire(self.ivan)
-        self.upload()
-        self.set_start(self.ivan, days_ago=14, guarantee_days=14)
-        self.vacancy.refresh_from_db()
-        self.assertEqual((self.vacancy.status, self.vacancy.guarantee_days), ("completed", 14))
+        self.assertContains(page, f'<input type="hidden" name="application" value="{self.ivan.pk}">', html=False)
+        self.assertContains(page, "board-card-placement")  # на картці — дні гарантії й оплата
 
     def test_receipt_file_rules(self):
-        self.hire(self.ivan)
-        self.assertContains(self.upload("invoice.html", b"<script>x</script>"), "Додайте PDF або фото")
+        self.move(self.ivan, "hired")
+        self.assertContains(self.upload(self.ivan, "invoice.html", b"<script>x</script>"), "Додайте PDF або фото")
         with mock.patch("recruiting.models.PaymentReceipt.MAX_SIZE", 10):
-            self.assertContains(self.upload(), "Файл завеликий")
+            self.assertContains(self.upload(self.ivan), "Файл завеликий")
+        self.assertEqual(self.client.post(reverse("recruiting:vacancy_receipt_upload", args=[self.vacancy.pk]),
+                                          {"application": self.olha.pk}).status_code, 404)  # Ольга не працевлаштована
         self.assertFalse(self.vacancy.receipts.exists())
-        self.upload("Квитанція 1.pdf")
+        self.upload(self.ivan, "Квитанція 1.pdf")
         receipt = self.vacancy.receipts.get()
+        self.assertEqual(receipt.application, self.ivan)
         url = reverse("recruiting:vacancy_receipt_file", args=[self.vacancy.pk, receipt.pk])
         response = self.client.get(url)
         self.assertEqual((response.content, response["Content-Type"]), (self.PDF, "application/pdf"))
@@ -1773,44 +1817,51 @@ class OrderTrackingTests(BaseTestCase):
         self.client.post(reverse("recruiting:vacancy_receipt_delete", args=[self.vacancy.pk, receipt.pk]))
         self.assertFalse(self.vacancy.receipts.exists())
 
-    def test_worker_left_during_guarantee(self):
-        self.hire(self.ivan)
-        change_stage(self.ivan, Application.Stage.REJECTED_BY_CANDIDATE, comment="звільнився")
+    def test_reopen(self):
+        self.move(self.ivan, "hired")
         self.client.force_login(self.admin)
-        page = self.client.get(self.vacancy.get_absolute_url())
-        self.assertEqual(page.context["order"].state, "no_worker")
-        self.assertContains(page, "Зараз ніхто з кандидатів не має статусу")
         self.client.post(reverse("recruiting:vacancy_reopen", args=[self.vacancy.pk]))
         self.vacancy.refresh_from_db()
         self.assertEqual((self.vacancy.status, self.vacancy.found_on), ("open", None))
 
     def test_search_days_stop_when_found(self):
         Vacancy.objects.filter(pk=self.vacancy.pk).update(opened_on=self.ago(20))
-        self.vacancy.refresh_from_db()
-        self.hire(self.ivan)
+        self.move(self.ivan, "internship")
         self.vacancy.refresh_from_db()
         self.assertEqual(self.vacancy.days_active, 20)
 
-    def test_existing_hires_are_migrated(self):
+    def test_existing_data_migrations(self):
         import importlib
 
         from django.apps import apps as django_apps
 
         Application.objects.filter(pk=self.ivan.pk).update(stage="hired", started_on=None)
-        migration = importlib.import_module("recruiting.migrations.0010_order_tracking_existing_data")
-        migration.forwards(django_apps, None)
+        importlib.import_module("recruiting.migrations.0010_order_tracking_existing_data").forwards(django_apps, None)
         self.ivan.refresh_from_db()
         self.vacancy.refresh_from_db()
         self.assertIsNotNone(self.ivan.started_on)
         self.assertEqual(self.vacancy.status, "found")
+        # 0012: старі квитанції «на вакансію» — першому працівнику; нові колонки у збережених виглядах дошки.
+        receipt = PaymentReceipt.objects.create(vacancy=self.vacancy, file_name="r.pdf", content_type="application/pdf", data=b"x")
+        template = BoardTemplate.objects.create(name="Лінійний", columns=["new", "hired", "rejected_by_us"])
+        importlib.import_module("recruiting.migrations.0012_placements_existing_data").forwards(django_apps, None)
+        receipt.refresh_from_db()
+        template.refresh_from_db()
+        self.assertEqual(receipt.application, self.ivan)
+        self.assertEqual(template.columns, ["new", "internship", "hired", "quit", "rejected_by_us"])
+
+    def test_csv_statuses(self):
+        self.assertEqual(map_status("Стажування"), Application.Stage.INTERNSHIP)
+        self.assertEqual(map_status("Звільнився"), Application.Stage.QUIT)
 
     def test_transfer_keeps_receipts(self):
         from .transfer import export_data, import_data
 
-        self.hire(self.ivan)
-        self.upload("Квитанція.pdf", amount="5000")
+        self.move(self.ivan, "hired")
+        self.upload(self.ivan, "Квитанція.pdf", amount="5000")
         content = export_data()
         PaymentReceipt.objects.all().delete()
         import_data(content)
         receipt = PaymentReceipt.objects.get()
-        self.assertEqual((bytes(receipt.data), receipt.file_name, str(receipt.amount)), (self.PDF, "Квитанція.pdf", "5000.00"))
+        self.assertEqual((bytes(receipt.data), receipt.file_name, str(receipt.amount), receipt.application_id),
+                         (self.PDF, "Квитанція.pdf", "5000.00", self.ivan.pk))

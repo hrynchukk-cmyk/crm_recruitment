@@ -65,6 +65,8 @@ def map_status(text: str) -> str | None:
         if info.custom and _norm(info.label) == t:
             return info.key
     rules = [
+        (("стажув",), S.INTERNSHIP),
+        (("звільн",), S.QUIT),
         (("зателефон",), S.NEW),
         (("додан",), S.ADDED),
         (("вайбер", "viber", "написал", "написав"), S.VIBER),

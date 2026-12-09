@@ -62,9 +62,7 @@
   <thead>
     <tr>
       <th>Посада</th>
-      <th>Працівник</th>
-      <th>Гарантійний термін</th>
-      <th>Оплата</th>
+      <th>Працівники: етап, гарантійний термін, оплата</th>
       <th>Стан</th>
     </tr>
   </thead>
@@ -74,27 +72,26 @@
       <td data-label="Посада"><a href="{{ v.get_absolute_url }}#order"><strong>{{ v.title }}</strong></a>
         <div class="muted small">{% if v.company %}{{ v.company }}{% else %}підприємство не призначено{% endif %}
           {% if v.found_on %} · знайдено {{ v.found_on|date:"d.m.Y" }}{% endif %}</div></td>
-      <td data-label="Працівник">
-        {% for w in order.workers %}
-          <div><a href="{{ w.application.get_absolute_url }}">{{ w.application.candidate.full_name }}</a>
-            <span class="muted small">з {{ w.started_on|date:"d.m.Y" }}</span></div>
-        {% empty %}<span class="warn-text">немає на роботі</span>{% endfor %}
+      <td data-label="Працівники">
+        {% for p in order.placements %}
+          <div class="placement-line placement-{{ p.state }}">
+            <a href="{{ p.application.get_absolute_url }}">{{ p.application.candidate.full_name }}</a>
+            <span class="badge {{ p.application.stage_info.css }}">{{ p.application.stage_label }}</span>
+            <span class="order-progress small-bar inline-bar" role="img" aria-label="{{ p.guarantee_text }}"><span style="width: {{ p.progress }}%"></span></span>
+            <span class="small">{% if p.done %}✓ виконано{% elif p.failed %}пішов на {{ p.worked_days }}-й день{% elif p.served %}відпрацював термін{% else %}{{ p.worked_days }}/{{ p.guarantee_days }} дн.{% endif %}</span>
+            <span class="small {% if p.paid %}loc-ok{% else %}warn-text{% endif %}">{{ p.payment_text }}</span>
+          </div>
+        {% empty %}<span class="warn-text">нікого немає на підприємстві</span>{% endfor %}
       </td>
-      <td data-label="Гарантійний термін">
-        {% if order.workers %}
-          <div class="order-progress small-bar" role="img" aria-label="{{ order.guarantee_text }}"><span style="width: {{ order.progress }}%"></span></div>
-          <div class="small">{{ order.guarantee_text }}</div>
-        {% else %}—{% endif %}
-      </td>
-      <td data-label="Оплата">{% if order.paid %}<span class="loc-ok">{{ order.payment_text }}</span>{% else %}<span class="warn-text">{{ order.payment_text }}</span>{% endif %}</td>
-      <td data-label="Стан"><span class="badge order-badge order-{{ order.state }}">{{ order.label }}</span></td>
+      <td data-label="Стан"><span class="badge order-badge order-{{ order.state }}">{{ order.label }}</span>
+        <div class="muted small">{{ order.summary }}</div></td>
     </tr>
   {% empty %}
-    <tr><td colspan="5" class="muted">{% if status == 'found' %}Поки немає вакансій, де знайшли кандидата.{% else %}Виконаних замовлень ще немає.{% endif %}</td></tr>
+    <tr><td colspan="3" class="muted">{% if status == 'found' %}Поки немає вакансій, де знайшли кандидата.{% else %}Виконаних замовлень ще немає.{% endif %}</td></tr>
   {% endfor %}
   </tbody>
 </table>
-<p class="muted small">Замовлення стає «Виконано» само, щойно є квитанція про оплату і працівник відпрацював гарантійний термін.</p>
+<p class="muted small">По кандидату виконано, коли є його квитанція і він відпрацював гарантійний термін (з першого дня стажування). Вакансія стає «Виконано», коли виконано по стількох кандидатах, скільки потрібно.</p>
 {% else %}
 <table class="table">
   <thead>

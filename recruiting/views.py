@@ -45,6 +45,7 @@ from .orders import (
     complete_if_done,
     mark_found_if_filled,
     order_status,
+    placement_map,
     refresh_orders,
     status_from_annotated,
     with_order_data,
@@ -249,10 +250,14 @@ def _order_context(request, vacancy) -> dict:
     if not (vacancy.is_order_stage and is_admin(request.user)):
         return {}
     complete_if_done(vacancy)
+    order = order_status(vacancy)
+    receipts = list(vacancy.receipts.defer("data"))
+    for placement in order.placements:  # у кожного кандидата — свої квитанції
+        placement.receipts = [r for r in receipts if r.application_id == placement.application.pk]
     return {
-        "order": order_status(vacancy),
-        "receipts": vacancy.receipts.defer("data"),
-        "receipt_form": ReceiptForm(initial={"paid_on": timezone.localdate()}),
+        "order": order,
+        "loose_receipts": [r for r in receipts if r.application_id is None],
+        "today": timezone.localdate(),
     }
 
 
@@ -315,6 +320,12 @@ def vacancy_detail(request, pk):
             {"stage": info, "items": by_stage.get(info.key, []), "extra": extra}
             for info, extra in board_columns(template_keys, present)
         ]
+        if is_admin(request.user):
+            # Адміністратору на картках працевлаштованих — гарантійний термін і оплата по кожному окремо.
+            placements_by_app = placement_map(vacancy)
+            for column in columns:
+                for application in column["items"]:
+                    application.placement = placements_by_app.get(application.pk)
     elif stage == "active":
         applications = applications.filter(stage__in=active_keys())
     elif stage in {s.key for s in known_stages}:
@@ -855,8 +866,11 @@ def board_template_delete(request, pk):
 @admin_required
 @require_POST
 def vacancy_receipt_upload(request, pk):
-    """Квитанція про оплату. Щойно є оплата й минув гарантійний термін — замовлення виконано."""
+    """Квитанція про оплату за конкретного кандидата. Оплачено і відпрацював термін — по ньому виконано."""
     vacancy = get_object_or_404(Vacancy, pk=pk)
+    application = get_object_or_404(
+        Application, pk=request.POST.get("application") or 0, vacancy=vacancy, started_on__isnull=False
+    )
     form = ReceiptForm(request.POST, request.FILES)
     if form.is_valid():
         import os
@@ -865,6 +879,7 @@ def vacancy_receipt_upload(request, pk):
         ext = os.path.splitext(upload.name)[1].lower()
         PaymentReceipt.objects.create(
             vacancy=vacancy,
+            application=application,
             file_name=os.path.basename(upload.name)[:255],
             content_type=PaymentReceipt.ALLOWED_TYPES[ext],
             size=upload.size,
@@ -874,7 +889,7 @@ def vacancy_receipt_upload(request, pk):
             note=form.cleaned_data["note"],
             uploaded_by=request.user,
         )
-        messages.success(request, "Квитанцію додано.")
+        messages.success(request, f"Квитанцію за «{application.candidate}» додано.")
         if complete_if_done(vacancy):
             messages.success(request, f"Замовлення «{vacancy.title}» виконано: оплачено і гарантійний термін відпрацьовано.")
     else:
@@ -912,7 +927,7 @@ def vacancy_receipt_delete(request, pk, receipt_pk):
 @admin_required
 @require_POST
 def vacancy_guarantee(request, pk):
-    """Гарантійний термін і дати виходу на роботу (якщо людина вийшла не того дня, коли їй змінили статус)."""
+    """Гарантійний термін і дати по кожному кандидату: перший день (стажування) і, якщо пішов, дата звільнення."""
     vacancy = get_object_or_404(Vacancy, pk=pk)
     form = GuaranteeForm(request.POST)
     if not form.is_valid():
@@ -922,15 +937,23 @@ def vacancy_guarantee(request, pk):
     vacancy.save(update_fields=["guarantee_days", "updated_at"])
     from datetime import date
 
-    for application in vacancy.applications.filter(stage__in=keys_of_kind("hired")):
-        raw = request.POST.get(f"started_{application.pk}", "")
+    def parse(name):
         try:
-            started = date.fromisoformat(raw) if raw else None
+            return date.fromisoformat(request.POST.get(name, ""))
         except ValueError:
-            started = None
+            return None
+
+    for application in vacancy.applications.filter(started_on__isnull=False):
+        fields = []
+        started, left = parse(f"started_{application.pk}"), parse(f"left_{application.pk}")
         if started and started != application.started_on:
             application.started_on = started
-            application.save(update_fields=["started_on", "updated_at"])
+            fields.append("started_on")
+        if left and application.left_on and left != application.left_on:
+            application.left_on = left
+            fields.append("left_on")
+        if fields:
+            application.save(update_fields=[*fields, "updated_at"])
     messages.success(request, "Гарантійний термін збережено.")
     if complete_if_done(vacancy):
         messages.success(request, f"Замовлення «{vacancy.title}» виконано: оплачено і гарантійний термін відпрацьовано.")

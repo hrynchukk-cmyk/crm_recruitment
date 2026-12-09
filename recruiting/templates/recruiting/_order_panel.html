@@ -1,105 +1,118 @@
 {% load crm %}
-{# Блок «Замовлення» на сторінці вакансії: етап після пошуку (бачить лише адміністратор). #}
+{# Блок «Замовлення» на сторінці вакансії: окремо по кожному працевлаштованому кандидату (бачить лише адміністратор). #}
 <section class="card order-card order-{{ order.state }}" id="order">
   <div class="order-head">
     <h2>Замовлення</h2>
     <span class="badge order-badge">{{ order.label }}</span>
-    {% if vacancy.status == 'completed' and vacancy.completed_on %}<span class="muted small">виконано {{ vacancy.completed_on|date:"d.m.Y" }}</span>{% endif %}
-    {% if vacancy.found_on %}<span class="muted small">кандидата знайдено {{ vacancy.found_on|date:"d.m.Y" }}, пошук тривав {{ vacancy.days_active|days }}</span>{% endif %}
+    <span class="muted small">{{ order.summary }}</span>
+    {% if vacancy.status == 'completed' and vacancy.completed_on %}<span class="muted small">· виконано {{ vacancy.completed_on|date:"d.m.Y" }}</span>{% endif %}
+    {% if vacancy.found_on %}<span class="muted small">· кандидата знайдено {{ vacancy.found_on|date:"d.m.Y" }}, пошук тривав {{ vacancy.days_active|days }}</span>{% endif %}
   </div>
+  <p class="muted small order-rule">
+    Підприємство платить за кожного працевлаштованого окремо. По кандидату виконано, коли є його квитанція про оплату
+    і він відпрацював гарантійний термін — {{ order.guarantee_days|days }} з першого дня стажування.
+    Вакансія стає «Виконано», коли виконано по {{ order.needed }} {{ order.needed|plural:"кандидату,кандидатах,кандидатах" }}.
+  </p>
 
-  <ul class="order-checks">
-    <li class="{% if order.worked_ok %}ok{% endif %}">
-      <span class="order-mark" aria-hidden="true">{% if order.worked_ok %}✓{% else %}○{% endif %}</span>
-      Працівник відпрацював гарантійний термін ({{ order.guarantee_days|days }}){% if order.workers %}: {{ order.guarantee_text }}{% endif %}
-    </li>
-    <li class="{% if order.paid %}ok{% endif %}">
-      <span class="order-mark" aria-hidden="true">{% if order.paid %}✓{% else %}○{% endif %}</span>
-      Замовлення оплачено (є квитанція){% if order.paid %}: {{ order.payment_text }}{% endif %}
-    </li>
-  </ul>
+  {% if order.missing and vacancy.status == 'found' %}
+    <div class="order-warning">
+      Не вистачає {{ order.missing }} {{ order.missing|plural:"працівника,працівників,працівників" }}: хтось пішов під час гарантійного терміну.
+      Поверніть вакансію в пошук, щоб знайти заміну.
+      <form method="post" action="{% url 'recruiting:vacancy_reopen' vacancy.pk %}" class="inline"
+            data-confirm="Повернути «{{ vacancy.title }}» у пошук? Вакансія знову стане «Відкритою».">
+        {% csrf_token %}<button class="btn">Повернути вакансію в пошук</button>
+      </form>
+    </div>
+  {% endif %}
 
-  <div class="order-grid">
-    <div>
-      <h3>{% if order.workers|length > 1 %}Працівники{% else %}Працівник{% endif %}</h3>
-      {% if order.workers %}
-        <form method="post" action="{% url 'recruiting:vacancy_guarantee' vacancy.pk %}" class="form order-form">
-          {% csrf_token %}
-          {% for w in order.workers %}
-            <div class="order-worker">
-              <div class="order-worker-name">
-                <a href="{{ w.application.get_absolute_url }}"><strong>{{ w.application.candidate.full_name }}</strong></a>
-                {% if w.application.candidate.phone %}<a class="small" href="tel:{{ w.application.candidate.phone }}">{{ w.application.candidate.phone_display }}</a>{% endif %}
-              </div>
-              <label class="order-date">Вийшов на роботу
-                <input type="date" name="started_{{ w.application.pk }}" value="{{ w.started_on|date:'Y-m-d' }}" required>
+  <div class="placement-list">
+    {% for p in order.placements %}
+      <article class="placement placement-{{ p.state }}">
+        <header class="placement-head">
+          <a href="{{ p.application.get_absolute_url }}"><strong>{{ p.application.candidate.full_name }}</strong></a>
+          {% if p.application.candidate.phone %}<a class="small" href="tel:{{ p.application.candidate.phone }}">{{ p.application.candidate.phone_display }}</a>{% endif %}
+          <span class="badge {{ p.application.stage_info.css }}" title="Етап зараз">{{ p.application.stage_label }}</span>
+          <span class="badge placement-badge">{% if p.done %}✓ {% endif %}{{ p.label }}</span>
+        </header>
+        <div class="placement-grid">
+          <div class="placement-dates">
+            <div class="placement-date-row">
+              <label>Перший день (стажування)
+                <input type="date" name="started_{{ p.application.pk }}" form="guarantee-form" value="{{ p.started_on|date:'Y-m-d' }}" required>
               </label>
-              <div class="order-progress" role="img" aria-label="Відпрацював {{ w.worked_days }} з {{ order.guarantee_days }} днів">
-                <span style="width: {% widthratio w.worked_days order.guarantee_days 100 %}%"></span>
-              </div>
-              <div class="muted small">
-                Відпрацював {{ w.worked_days|days }} з {{ order.guarantee_days }} ·
-                {% if w.done %}гарантійний термін минув {{ w.guarantee_end|date:"d.m.Y" }}{% else %}до {{ w.guarantee_end|date:"d.m.Y" }}, залишилось {{ w.days_left|days }}{% endif %}
-              </div>
+              {% if not p.active %}
+                <label>Звільнився
+                  <input type="date" name="left_{{ p.application.pk }}" form="guarantee-form" value="{{ p.application.left_on|date:'Y-m-d' }}">
+                </label>
+              {% endif %}
             </div>
-          {% endfor %}
-          <label class="order-term">Гарантійний термін, днів
-            <input type="number" name="guarantee_days" value="{{ order.guarantee_days }}" min="1" max="365" required>
-            <span class="muted small">Зазвичай місяць (30 днів) або інший термін, узгоджений із підприємством.</span>
-          </label>
-          <button class="btn">Зберегти</button>
-        </form>
-        {% if vacancy.status == 'found' %}
-          <form method="post" action="{% url 'recruiting:vacancy_reopen' vacancy.pk %}" class="order-reopen"
-                data-confirm="Повернути «{{ vacancy.title }}» у пошук? Вакансія знову стане «Відкритою».">
-            {% csrf_token %}
-            <span class="muted small">Працівник пішов під час гарантійного терміну?</span>
-            <button class="link">Повернути вакансію в пошук</button>
-          </form>
-        {% endif %}
-      {% else %}
-        <p class="order-warning">Зараз ніхто з кандидатів не має статусу «Вийшов на роботу». Якщо працівник звільнився під час гарантійного терміну, поверніть вакансію в пошук, щоб знайти заміну.</p>
-        <form method="post" action="{% url 'recruiting:vacancy_reopen' vacancy.pk %}">
-          {% csrf_token %}
-          <button class="btn">Повернути вакансію в пошук</button>
-        </form>
-      {% endif %}
-    </div>
-
-    <div>
-      <h3>Оплата</h3>
-      {% if receipts %}
-        <ul class="receipt-list">
-          {% for r in receipts %}
-            <li>
-              <a href="{% url 'recruiting:vacancy_receipt_file' vacancy.pk r.pk %}" target="_blank" rel="noopener">📄 {{ r.file_name }}</a>
-              <span class="muted small">оплачено {{ r.paid_on|date:"d.m.Y" }}{% if r.amount %} · {{ r.amount|floatformat:"-2" }} грн{% endif %}{% if r.note %} · {{ r.note }}{% endif %}</span>
-              <form method="post" action="{% url 'recruiting:vacancy_receipt_delete' vacancy.pk r.pk %}" class="inline"
-                    data-confirm="Видалити квитанцію «{{ r.file_name }}»?">
-                {% csrf_token %}<button class="link danger-link">видалити</button>
+            <div class="order-progress" role="img" aria-label="{{ p.guarantee_text }}"><span style="width: {{ p.progress }}%"></span></div>
+            <div class="small">Гарантійний термін: {{ p.guarantee_text }}</div>
+          </div>
+          <div class="placement-pay">
+            <div class="order-check{% if p.paid %} ok{% endif %}">
+              <span class="order-mark" aria-hidden="true">{% if p.paid %}✓{% else %}○{% endif %}</span>
+              {{ p.payment_text|capfirst }}
+            </div>
+            {% if p.receipts %}
+              <ul class="receipt-list">
+                {% for r in p.receipts %}
+                  <li>
+                    <a href="{% url 'recruiting:vacancy_receipt_file' vacancy.pk r.pk %}" target="_blank" rel="noopener">📄 {{ r.file_name }}</a>
+                    <span class="muted small">{{ r.paid_on|date:"d.m.Y" }}{% if r.amount %} · {{ r.amount|floatformat:"-2" }} грн{% endif %}{% if r.note %} · {{ r.note }}{% endif %}</span>
+                    <form method="post" action="{% url 'recruiting:vacancy_receipt_delete' vacancy.pk r.pk %}" class="inline"
+                          data-confirm="Видалити квитанцію «{{ r.file_name }}»?">
+                      {% csrf_token %}<button class="link danger-link">видалити</button>
+                    </form>
+                  </li>
+                {% endfor %}
+              </ul>
+            {% endif %}
+            <details class="receipt-add">
+              <summary>+ Додати квитанцію про оплату</summary>
+              <form method="post" action="{% url 'recruiting:vacancy_receipt_upload' vacancy.pk %}" enctype="multipart/form-data" class="form" data-busy="Завантажую…">
+                {% csrf_token %}
+                <input type="hidden" name="application" value="{{ p.application.pk }}">
+                <div class="field">
+                  <label for="receipt-file-{{ p.application.pk }}">Квитанція (PDF або фото)</label>
+                  <input type="file" id="receipt-file-{{ p.application.pk }}" name="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,application/pdf,image/*" required>
+                </div>
+                <div class="receipt-row">
+                  <div class="field"><label for="receipt-date-{{ p.application.pk }}">Дата оплати</label>
+                    <input type="date" id="receipt-date-{{ p.application.pk }}" name="paid_on" value="{{ today|date:'Y-m-d' }}" required></div>
+                  <div class="field"><label for="receipt-amount-{{ p.application.pk }}">Сума, грн</label>
+                    <input type="number" id="receipt-amount-{{ p.application.pk }}" name="amount" min="0" step="0.01" placeholder="необов'язково"></div>
+                </div>
+                <div class="field"><label for="receipt-note-{{ p.application.pk }}">Примітка</label>
+                  <input type="text" id="receipt-note-{{ p.application.pk }}" name="note" maxlength="255" placeholder="необов'язково, напр. рахунок №12"></div>
+                <button class="btn primary">Додати квитанцію</button>
               </form>
-            </li>
-          {% endfor %}
-        </ul>
-      {% else %}
-        <p class="muted">Квитанцій ще немає.</p>
-      {% endif %}
-      <details class="receipt-add"{% if not receipts %} open{% endif %}>
-        <summary>+ Додати квитанцію про оплату</summary>
-        <form method="post" action="{% url 'recruiting:vacancy_receipt_upload' vacancy.pk %}" enctype="multipart/form-data" class="form" data-busy="Завантажую…">
-          {% csrf_token %}
-          <div class="field">
-            <label for="receipt-file">Квитанція (PDF або фото)</label>
-            <input type="file" id="receipt-file" name="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,application/pdf,image/*" required>
+            </details>
           </div>
-          <div class="receipt-row">
-            <div class="field"><label for="receipt-date">Дата оплати</label><input type="date" id="receipt-date" name="paid_on" value="{{ receipt_form.initial.paid_on|date:'Y-m-d' }}" required></div>
-            <div class="field"><label for="receipt-amount">Сума, грн</label><input type="number" id="receipt-amount" name="amount" min="0" step="0.01" placeholder="необов'язково"></div>
-          </div>
-          <div class="field"><label for="receipt-note">Примітка</label><input type="text" id="receipt-note" name="note" maxlength="255" placeholder="необов'язково, напр. рахунок №12"></div>
-          <button class="btn primary">Додати квитанцію</button>
-        </form>
-      </details>
-    </div>
+        </div>
+      </article>
+    {% empty %}
+      <p class="order-warning">Зараз ніхто з кандидатів не на підприємстві: немає статусів «Стажування» чи «Вийшов на роботу».
+        Якщо працівник звільнився, поверніть вакансію в пошук, щоб знайти заміну.</p>
+    {% endfor %}
   </div>
+
+  <form id="guarantee-form" method="post" action="{% url 'recruiting:vacancy_guarantee' vacancy.pk %}" class="form order-term-form">
+    {% csrf_token %}
+    <label class="order-term">Гарантійний термін, днів
+      <input type="number" name="guarantee_days" value="{{ order.guarantee_days }}" min="1" max="365" required>
+    </label>
+    <span class="muted small">Зазвичай місяць (30 днів) або інший термін, узгоджений із підприємством. Діє для всіх кандидатів цієї вакансії.</span>
+    <button class="btn">Зберегти дати й термін</button>
+  </form>
+
+  {% if loose_receipts %}
+    <h3>Квитанції без кандидата</h3>
+    <ul class="receipt-list">
+      {% for r in loose_receipts %}
+        <li><a href="{% url 'recruiting:vacancy_receipt_file' vacancy.pk r.pk %}" target="_blank" rel="noopener">📄 {{ r.file_name }}</a>
+          <span class="muted small">{{ r.paid_on|date:"d.m.Y" }}</span></li>
+      {% endfor %}
+    </ul>
+  {% endif %}
 </section>
