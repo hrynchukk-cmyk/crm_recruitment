@@ -8,6 +8,19 @@
       <label for="stage-dialog-date">Дата і час співбесіди</label>
       <input type="datetime-local" id="stage-dialog-date">
     </div>
+    <div class="field" data-stage-start-field hidden>
+      <div class="stage-start-row">
+        <div>
+          <label for="stage-dialog-start">Перший день (стажування)</label>
+          <input type="date" id="stage-dialog-start">
+        </div>
+        <div>
+          <label for="stage-dialog-start-time">Час <span class="muted small">— за бажанням</span></label>
+          <input type="time" id="stage-dialog-start-time">
+        </div>
+      </div>
+      <div class="muted small">З цього дня рахується гарантійний термін.</div>
+    </div>
     <div class="field">
       <label for="stage-dialog-comment">Коментар <span class="muted small">— за бажанням</span></label>
       <textarea id="stage-dialog-comment" rows="3" maxlength="2000"

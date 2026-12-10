@@ -40,3 +40,11 @@ def stage_css(key) -> str:
     from recruiting.stages import get_stage
 
     return get_stage(key or "").css
+
+
+@register.filter
+def stage_kind(key) -> str:
+    """{{ value|stage_kind }} → етап воронки статусу (to_call / working / interview / hired / dropped)."""
+    from recruiting.stages import get_stage
+
+    return get_stage(key or "").kind

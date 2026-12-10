@@ -19,6 +19,7 @@ from .forms import (
     NoteForm,
     NoteInlineForm,
     ReceiptForm,
+    StartForm,
     CustomStageForm,
     GuaranteeForm,
     StageForm,
@@ -455,8 +456,11 @@ def application_detail(request, pk):
             "application": application,
             "candidate": application.candidate,
             "events": application.events.select_related("author"),
+            "can_edit_start": request.user.has_perm("recruiting.change_application")
+            and (application.started_on is not None or application.stage in keys_of_kind("hired")),
             "stage_form": StageForm(
-                initial={"stage": initial_stage, "interview_at": application.interview_at}
+                initial={"stage": initial_stage, "interview_at": application.interview_at,
+                         "started_on": application.started_on, "start_time": application.start_time}
             ),
             "note_form": NoteForm(),
             "quick_stages": [(s.value, stage_labels[s]) for s in QUICK_STAGES],
@@ -501,7 +505,16 @@ def application_stage(request, pk):
         when = timezone.localtime(interview_at).strftime("%d.%m.%Y %H:%M")
         comment = f"Співбесіда: {when}" + (f"\n{comment}" if comment else "")
 
+    # Перший день (стажування) з часом: вказують у вікні зміни статусу; без дати — сьогодні.
+    started_on, start_time = form.cleaned_data["started_on"], form.cleaned_data["start_time"]
+    entering_site = new_stage in keys_of_kind("hired") and (started_on or start_time)
+    if entering_site:
+        day = (started_on or application.started_on or timezone.localdate()).strftime("%d.%m.%Y")
+        comment = f"Перший день: {day}" + (f" о {start_time:%H:%M}" if start_time else "") + (f"\n{comment}" if comment else "")
+
     changed = change_stage(application, new_stage, user=request.user, comment=comment)
+    if entering_site and not application.placement_completed_on:
+        _set_start(application, started_on, start_time)
     vacancy_message = ""
     if changed and mark_found_if_filled(application.vacancy):
         vacancy_message = (
@@ -516,6 +529,7 @@ def application_stage(request, pk):
             "label": application.get_stage_display(),
             "interview_at": interview.isoformat() if interview else "",
             "interview_display": interview.strftime("%d.%m %H:%M") if interview else "",
+            "start_display": application.start_short if application.stage in keys_of_kind("hired") else "",
             "vacancy_message": vacancy_message,
         })
     if vacancy_message:
@@ -525,6 +539,40 @@ def application_stage(request, pk):
     elif comment:
         messages.success(request, "Збережено.")
     return redirect(_safe_next(request, application.get_absolute_url()))
+
+
+def _set_start(application, started_on, start_time) -> None:
+    fields = []
+    if started_on and started_on != application.started_on:
+        application.started_on = started_on
+        fields.append("started_on")
+    if start_time != application.start_time:
+        application.start_time = start_time
+        fields.append("start_time")
+    if fields:
+        application.save(update_fields=[*fields, "updated_at"])
+
+
+@login_required
+@permission_required("recruiting.change_application", raise_exception=True)
+@require_POST
+def application_start(request, pk):
+    """Змінити перший день (стажування) і час — з картки кандидата."""
+    application = get_object_or_404(Application.objects.select_related("candidate"), pk=pk)
+    form = StartForm(request.POST)
+    if not application.started_on and application.stage not in keys_of_kind("hired"):
+        messages.error(request, "Перший день вказують, коли кандидат іде на стажування чи виходить на роботу.")
+    elif form.is_valid():
+        old = application.start_display
+        _set_start(application, form.cleaned_data["started_on"], form.cleaned_data["start_time"])
+        if application.start_display != old:
+            add_note(application, f"Перший день змінено: {old or '—'} → {application.start_display}", request.user)
+        messages.success(request, f"{application.candidate}: перший день — {application.start_display}.")
+        if application.vacancy.status == Vacancy.Status.FOUND:
+            complete_if_done(application.vacancy)
+    else:
+        messages.error(request, "Вкажіть дату першого дня.")
+    return redirect(_safe_next(request, application.get_absolute_url() + "#status"))
 
 
 @login_required
@@ -935,7 +983,7 @@ def vacancy_guarantee(request, pk):
         return redirect(vacancy.get_absolute_url() + "#order")
     vacancy.guarantee_days = form.cleaned_data["guarantee_days"]
     vacancy.save(update_fields=["guarantee_days", "updated_at"])
-    from datetime import date
+    from datetime import date, datetime
 
     def parse(name):
         try:
@@ -949,6 +997,15 @@ def vacancy_guarantee(request, pk):
         if started and started != application.started_on:
             application.started_on = started
             fields.append("started_on")
+        if f"start_time_{application.pk}" in request.POST:
+            raw_time = request.POST.get(f"start_time_{application.pk}", "")
+            try:
+                start_time = datetime.strptime(raw_time, "%H:%M").time() if raw_time else None
+            except ValueError:
+                start_time = application.start_time
+            if start_time != application.start_time:
+                application.start_time = start_time
+                fields.append("start_time")
         if left and application.left_on and left != application.left_on:
             application.left_on = left
             fields.append("left_on")

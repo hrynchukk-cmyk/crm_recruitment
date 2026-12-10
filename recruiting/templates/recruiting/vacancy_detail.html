@@ -137,8 +137,8 @@
         <form method="post" action="{% url 'recruiting:application_stage' a.pk %}">
           {% csrf_token %}
           <input type="hidden" name="next" value="{{ request.get_full_path }}">
-          <select name="stage" data-stage-change class="stage-select {{ a.stage_info.css }}" aria-label="Статус" data-candidate="{{ a.candidate.full_name }}" data-has-interview="{% if a.interview_at %}1{% endif %}">
-            {% for value, label in stage_choices %}<option value="{{ value }}" data-css="{{ value|stage_css }}" {% if value == a.stage %}selected{% endif %}>{{ label }}</option>{% endfor %}
+          <select name="stage" data-stage-change class="stage-select {{ a.stage_info.css }}" aria-label="Статус" data-candidate="{{ a.candidate.full_name }}" data-has-interview="{% if a.interview_at %}1{% endif %}" data-current-kind="{{ a.stage_info.kind }}">
+            {% for value, label in stage_choices %}<option value="{{ value }}" data-css="{{ value|stage_css }}" data-kind="{{ value|stage_kind }}" {% if value == a.stage %}selected{% endif %}>{{ label }}</option>{% endfor %}
           </select>
           <noscript><button class="btn">OK</button></noscript>
         </form>

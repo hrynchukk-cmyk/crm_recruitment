@@ -1,4 +1,4 @@
-{% load static %}
+{% load static crm %}
 {% with can_move=perms.recruiting.change_application can_setup=perms.recruiting.change_vacancy %}
 <div class="board-bar">
   {% if can_setup %}
@@ -24,7 +24,7 @@
 </div>
 <div class="board" data-board data-csrf="{{ csrf_token }}"{% if can_move %} data-can-move{% endif %}>
   {% for col in columns %}
-  <section class="board-col{% if col.stage.closed %} closed{% endif %}{% if col.extra %} extra{% endif %}" data-stage="{{ col.stage.key }}" data-label="{{ col.stage.label }}" aria-label="{{ col.stage.label }}">
+  <section class="board-col{% if col.stage.closed %} closed{% endif %}{% if col.extra %} extra{% endif %}" data-stage="{{ col.stage.key }}" data-kind="{{ col.stage.kind }}" data-label="{{ col.stage.label }}" aria-label="{{ col.stage.label }}">
     <header class="board-col-head"{% if col.extra %} title="Цього статусу немає у вибраному вигляді дошки, але на вакансії є кандидати з ним"{% endif %}>
       <span class="board-dot {{ col.stage.css }}" aria-hidden="true"></span>
       <span class="board-col-title">{{ col.stage.label }}</span>
@@ -44,6 +44,7 @@
             <a class="viber" href="{{ a.candidate.viber_url }}" draggable="false" title="Відкрити чат з кандидатом у Viber">Viber</a>
           </div>
         {% endif %}
+        <div class="board-card-start small"{% if not a.started_on or a.stage_info.kind != 'hired' %} hidden{% endif %}>🏁 Перший день: <span data-start-text>{{ a.start_short }}</span></div>
         <div class="board-card-interview small"{% if not a.interview_at or a.stage != 'interview' %} hidden{% endif %}>🗓 Співбесіда <span data-interview-text>{% if a.interview_at %}{{ a.interview_at|date:"d.m H:i" }}{% endif %}</span></div>
         {% if a.placement %}
           <div class="board-card-placement placement-{{ a.placement.state }}" title="{{ a.placement.label }}">
@@ -59,7 +60,7 @@
         </div>
         {% if can_move %}
           <select class="board-card-stage" aria-label="Статус: {{ a.candidate.full_name }}">
-            {% for value, label in stage_choices %}<option value="{{ value }}" {% if value == a.stage %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            {% for value, label in stage_choices %}<option value="{{ value }}" data-kind="{{ value|stage_kind }}" {% if value == a.stage %}selected{% endif %}>{{ label }}</option>{% endfor %}
           </select>
         {% endif %}
       </article>

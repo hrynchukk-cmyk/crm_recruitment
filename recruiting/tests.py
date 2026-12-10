@@ -1865,3 +1865,84 @@ class OrderTrackingTests(BaseTestCase):
         receipt = PaymentReceipt.objects.get()
         self.assertEqual((bytes(receipt.data), receipt.file_name, str(receipt.amount), receipt.application_id),
                          (self.PDF, "Квитанція.pdf", "5000.00", self.ivan.pk))
+
+
+class StartDateTests(BaseTestCase):
+    """Перший день (стажування) з часом: у вікні зміни статусу, на картці кандидата, у блоці «Замовлення»."""
+
+    def setUp(self):
+        from datetime import time, timedelta
+        from django.utils import timezone
+
+        self.today = timezone.localdate()
+        self.tomorrow = self.today + timedelta(days=1)
+        self.nine = time(9, 0)
+        self.client.force_login(self.user)
+        self.app, _ = attach_candidate(self.vacancy, Candidate.objects.create(full_name="Остап", phone="0685752155"))
+        self.vacancy.headcount = 3  # щоб вакансія лишалася відкритою
+        self.vacancy.save()
+
+    def stage(self, stage, **extra):
+        return self.client.post(reverse("recruiting:application_stage", args=[self.app.pk]), {"stage": stage, **extra},
+                                HTTP_X_REQUESTED_WITH="fetch")
+
+    def test_internship_with_date_and_time(self):
+        response = self.stage("internship", started_on=self.tomorrow.isoformat(), start_time="09:00")
+        self.assertEqual(response.json()["start_display"], f"{self.tomorrow:%d.%m} о 09:00")
+        self.app.refresh_from_db()
+        self.assertEqual((self.app.started_on, self.app.start_time), (self.tomorrow, self.nine))
+        self.assertIn(f"Перший день: {self.tomorrow:%d.%m.%Y} о 09:00", self.app.events.filter(kind="stage").get().text)
+
+    def test_internship_without_date_starts_today(self):
+        self.stage("internship")
+        self.app.refresh_from_db()
+        self.assertEqual((self.app.started_on, self.app.start_time), (self.today, None))
+
+    def test_internship_to_work_keeps_first_day(self):
+        self.stage("internship", started_on=self.tomorrow.isoformat(), start_time="09:00")
+        self.stage("hired")
+        self.app.refresh_from_db()
+        self.assertEqual((self.app.stage, self.app.started_on, self.app.start_time), ("hired", self.tomorrow, self.nine))
+
+    def test_edit_on_candidate_page(self):
+        url = reverse("recruiting:application_start", args=[self.app.pk])
+        self.client.post(url, {"started_on": self.tomorrow.isoformat()})
+        self.app.refresh_from_db()
+        self.assertIsNone(self.app.started_on)  # ще не на стажуванні — дату не ставимо
+        self.stage("internship")
+        page = self.client.get(self.app.get_absolute_url())
+        self.assertContains(page, 'id="start"')
+        response = self.client.post(url, {"started_on": self.tomorrow.isoformat(), "start_time": "09:00"}, follow=True)
+        self.assertContains(response, f"перший день — {self.tomorrow:%d.%m.%Y} о 09:00")
+        self.app.refresh_from_db()
+        self.assertEqual((self.app.started_on, self.app.start_time), (self.tomorrow, self.nine))
+        self.assertTrue(self.app.events.filter(kind="note", text__startswith="Перший день змінено").exists())
+        self.assertContains(self.client.get(self.app.get_absolute_url()), f"{self.tomorrow:%d.%m.%Y} о 09:00")
+
+    def test_view_only_user_cannot_edit(self):
+        from django.contrib.auth.models import Permission
+
+        self.stage("internship")
+        viewer = get_user_model().objects.create_user("viewer", password="x-12345-word")
+        viewer.user_permissions.add(*Permission.objects.filter(codename__in=["view_vacancy", "view_application"]))
+        self.client.force_login(viewer)
+        self.assertNotContains(self.client.get(self.app.get_absolute_url()), 'id="start"')
+        self.assertEqual(self.client.post(reverse("recruiting:application_start", args=[self.app.pk]),
+                                          {"started_on": self.tomorrow.isoformat()}).status_code, 403)
+
+    def test_board_card_and_dialog(self):
+        self.stage("internship", started_on=self.tomorrow.isoformat(), start_time="09:00")
+        board = self.client.get(self.vacancy.get_absolute_url(), {"view": "board"})
+        self.assertContains(board, f'Перший день: <span data-start-text>{self.tomorrow:%d.%m} о 09:00</span>', html=False)
+        self.assertContains(board, 'data-kind="hired"')
+        self.assertContains(board, 'id="stage-dialog-start-time"')
+
+    def test_order_panel_time(self):
+        self.vacancy.headcount = 1
+        self.vacancy.save()
+        self.stage("internship")
+        self.client.force_login(self.admin)
+        self.client.post(reverse("recruiting:vacancy_guarantee", args=[self.vacancy.pk]), {
+            "guarantee_days": 30, f"started_{self.app.pk}": self.today.isoformat(), f"start_time_{self.app.pk}": "10:30"})
+        self.app.refresh_from_db()
+        self.assertEqual(self.app.start_time.strftime("%H:%M"), "10:30")

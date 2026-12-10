@@ -426,6 +426,9 @@ class Application(models.Model):
         help_text="Від цієї дати (зазвичай перший день стажування) рахується гарантійний термін. "
         "Ставиться сама, коли кандидата переводять у «Стажування» чи «Вийшов на роботу».",
     )
+    start_time = models.TimeField(
+        "час першого дня", null=True, blank=True, help_text="О котрій кандидату прийти на стажування (необов'язково)."
+    )
     left_on = models.DateField(
         "звільнився", null=True, blank=True,
         help_text="Ставиться сама, коли працівника переводять із «Стажування» / «Вийшов на роботу» в інший статус.",
@@ -470,6 +473,22 @@ class Application(models.Model):
 
     def get_stage_display(self) -> str:  # як у полі з choices, але й для власних статусів
         return self.stage_label
+
+    @property
+    def start_short(self) -> str:
+        """«12.12 о 09:00» — для картки на дошці."""
+        if not self.started_on:
+            return ""
+        text = self.started_on.strftime("%d.%m")
+        return f"{text} о {self.start_time:%H:%M}" if self.start_time else text
+
+    @property
+    def start_display(self) -> str:
+        """«12.12.2026 о 09:00» — перший день на підприємстві (стажування) з часом, якщо вказано."""
+        if not self.started_on:
+            return ""
+        text = self.started_on.strftime("%d.%m.%Y")
+        return f"{text} о {self.start_time:%H:%M}" if self.start_time else text
 
     @property
     def is_active(self) -> bool:

@@ -38,11 +38,14 @@
 
     var select = card.querySelector(".board-card-stage");
     var option = select && select.querySelector('option[value="' + to + '"]');
+    var toKind = toCol ? toCol.getAttribute("data-kind") : (option ? option.getAttribute("data-kind") : "");
     window.CRM.askStageChange({
       candidate: card.querySelector(".board-card-name").textContent,
       stageLabel: toCol ? toCol.getAttribute("data-label") : (option ? option.textContent : to),
       stageCss: toCol ? toCol.querySelector(".board-dot").className.replace("board-dot", "") : "",
       needDate: to === "interview" && !card.getAttribute("data-interview"),
+      // На стажування / роботу з іншого етапу — питаємо перший день і час.
+      needStart: toKind === "hired" && fromCol.getAttribute("data-kind") !== "hired",
     }).then(function (answer) {
       if (!answer) { setStageSelect(card, from); return; }
 
@@ -58,6 +61,8 @@
       body.append("stage", to);
       if (answer.comment) body.append("comment", answer.comment);
       if (answer.interview_at) body.append("interview_at", answer.interview_at);
+      if (answer.started_on) body.append("started_on", answer.started_on);
+      if (answer.start_time) body.append("start_time", answer.start_time);
       fetch(card.getAttribute("data-stage-url"), {
         method: "POST",
         body: body,
@@ -79,6 +84,9 @@
           var line = card.querySelector(".board-card-interview");
           line.querySelector("[data-interview-text]").textContent = data.interview_display || "";
           line.hidden = !(data.stage === "interview" && data.interview_display);
+          var start = card.querySelector(".board-card-start");
+          start.querySelector("[data-start-text]").textContent = data.start_display || "";
+          start.hidden = !data.start_display;
           card.classList.add("moved");
           setTimeout(function () { card.classList.remove("moved"); }, 900);
           // Усі місця закрито — вакансія перейшла в «Знайдено кандидата».
