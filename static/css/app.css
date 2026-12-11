@@ -692,3 +692,12 @@ html:not(.js) .js-only { display: none; }
 .form .start-form-row label { display: grid; gap: 4px; margin: 0; }
 .start-form-row input[type=date] { max-width: 180px; }
 .start-form-row input[type=time] { max-width: 130px; }
+
+/* ---------- Сторінка «Стажування» ---------- */
+.nav-count { margin-left: auto; min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--primary); color: #fff;
+  font-style: normal; font-size: .74rem; font-weight: 700; line-height: 20px; text-align: center; }
+.internship-when { display: inline-block; margin-top: 2px; padding: 1px 8px; border-radius: 999px; font-size: .78rem; font-weight: 600; white-space: nowrap;
+  background: var(--surface-2); color: var(--text-2); }
+.internship-when.when-today { background: #dff3f0; color: #0f6b5c; }
+.internship-when.when-upcoming { background: var(--primary-50); color: var(--primary); }
+.internship-table tr.internship-today td { background: #f4fbf9; }

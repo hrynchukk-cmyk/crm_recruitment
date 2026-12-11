@@ -1026,3 +1026,74 @@ def vacancy_reopen(request, pk):
     vacancy.save()
     messages.success(request, f"Вакансію «{vacancy.title}» повернуто в пошук (статус «Відкрита»).")
     return redirect(vacancy.get_absolute_url())
+
+
+# --------------------------------------------------------------------------- стажування (усі вакансії)
+
+INTERNSHIP_FILTERS = [
+    ("all", "Усі на стажуванні"),
+    ("today", "Сьогодні"),
+    ("upcoming", "Заплановані"),
+    ("ongoing", "Тривають"),
+]
+
+
+def _internship_when(started_on, today) -> dict:
+    """«сьогодні», «завтра», «через 3 дні» або «4-й день» — для колонки «Перший день»."""
+    from .templatetags.crm import uk_plural
+
+    if not started_on:
+        return {"when_kind": "", "when_label": "дата не вказана"}
+    delta = (started_on - today).days
+    if delta == 0:
+        return {"when_kind": "today", "when_label": "сьогодні, 1-й день"}
+    if delta == 1:
+        return {"when_kind": "upcoming", "when_label": "завтра"}
+    if delta > 1:
+        return {"when_kind": "upcoming", "when_label": f"через {delta} {uk_plural(delta, 'день', 'дні', 'днів')}"}
+    return {"when_kind": "ongoing", "when_label": f"{1 - delta}-й день стажування"}
+
+
+@login_required
+@permission_required("recruiting.view_application", raise_exception=True)
+def internship_list(request):
+    """Усі кандидати зі статусом «Стажування» з усіх вакансій: хто, куди, коли перший день, котрий день триває."""
+    today = timezone.localdate()
+    when = request.GET.get("when", "all")
+    if when not in dict(INTERNSHIP_FILTERS):
+        when = "all"
+    query = request.GET.get("q", "").strip()
+    base = Application.objects.filter(stage=Application.Stage.INTERNSHIP).select_related(
+        "candidate", "vacancy__company", "vacancy__recruiter"
+    )
+    if request.GET.get("mine"):
+        base = base.filter(vacancy__recruiter=request.user)
+    if query:
+        base = base.filter(
+            Q(candidate__full_name__icontains=query) | Q(candidate__phone__icontains=query)
+            | Q(vacancy__title__icontains=query) | Q(vacancy__company__name__icontains=query)
+        )
+    filters = {
+        "all": Q(),
+        "today": Q(started_on=today),
+        "upcoming": Q(started_on__gt=today),
+        "ongoing": Q(started_on__lt=today),
+    }
+    counts = {key: base.filter(condition).count() for key, condition in filters.items()}
+    applications = base.filter(filters[when]).order_by("started_on", "start_time", "candidate__full_name")
+    rows = []
+    for application in applications:
+        rows.append({"application": application, **_internship_when(application.started_on, today)})
+    known_stages = all_stages()
+    return render(
+        request,
+        "recruiting/internship_list.html",
+        {
+            "rows": rows,
+            "when": when,
+            "filters": [(key, label, counts[key]) for key, label in INTERNSHIP_FILTERS],
+            "query": query,
+            "today": today,
+            "stage_choices": [(s.key, s.label) for s in known_stages],
+        },
+    )
