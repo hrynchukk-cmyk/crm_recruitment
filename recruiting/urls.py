@@ -7,6 +7,7 @@ app_name = "recruiting"
 urlpatterns = [
     path("", views.vacancy_list, name="vacancy_list"),
     path("dashboard/", views.dashboard, name="dashboard"),
+    path("internships/", views.internship_list, name="internship_list"),
     path("workua/sync/", views.workua_sync_all, name="workua_sync_all"),
     path("companies/", views.company_list, name="company_list"),
     path("team/", views.team_list, name="team_list"),

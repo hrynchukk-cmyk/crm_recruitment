@@ -24,6 +24,11 @@
       <a href="{% url 'recruiting:vacancy_list' %}" class="{% if current == 'vacancy_list' or current == 'vacancy_detail' or current == 'vacancy_create' or current == 'vacancy_edit' or current == 'vacancy_add_candidate' or current == 'vacancy_import' or current == 'application_detail' or current == 'candidate_edit' %}current{% endif %}" title="Вакансії" aria-label="Вакансії">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/><path d="M3 13h18"/></svg>
         <span>Вакансії</span></a>
+      {% if perms.recruiting.view_application %}
+      <a href="{% url 'recruiting:internship_list' %}" class="{% if current == 'internship_list' %}current{% endif %}" title="Стажування" aria-label="Стажування">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/></svg>
+        <span>Стажування</span>{% if internships_today %}<em class="nav-count" title="Сьогодні виходять на стажування">{{ internships_today }}</em>{% endif %}</a>
+      {% endif %}
       <a href="{% url 'recruiting:company_list' %}" class="{% if current == 'company_list' or current == 'company_edit' or current == 'company_create' %}current{% endif %}" title="Підприємства" aria-label="Підприємства">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="1.5"/><path d="M9 7.5h.01M15 7.5h.01M9 11.5h.01M15 11.5h.01M9 15.5h.01M15 15.5h.01"/><path d="M10.5 21v-3h3v3"/></svg>
         <span>Підприємства</span></a>

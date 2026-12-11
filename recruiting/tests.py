@@ -1946,3 +1946,80 @@ class StartDateTests(BaseTestCase):
             "guarantee_days": 30, f"started_{self.app.pk}": self.today.isoformat(), f"start_time_{self.app.pk}": "10:30"})
         self.app.refresh_from_db()
         self.assertEqual(self.app.start_time.strftime("%H:%M"), "10:30")
+
+
+class InternshipListTests(BaseTestCase):
+    """Сторінка «Стажування»: кандидати зі статусом «Стажування» з усіх вакансій."""
+
+    def setUp(self):
+        from datetime import time, timedelta
+        from django.utils import timezone
+
+        self.today = timezone.localdate()
+        self.client.force_login(self.user)
+        self.other = Vacancy.objects.create(company=self.company, title="Пекар", headcount=5)
+        self.vacancy.headcount = 5
+        self.vacancy.save()
+
+        def intern(vacancy, name, days_from_today, at=None):
+            app, _ = attach_candidate(vacancy, Candidate.objects.create(full_name=name))
+            change_stage(app, Application.Stage.INTERNSHIP)
+            Application.objects.filter(pk=app.pk).update(started_on=self.today + timedelta(days=days_from_today), start_time=at)
+            return app
+
+        self.today_app = intern(self.vacancy, "Сьогоднішній", 0, time(9, 0))
+        self.tomorrow_app = intern(self.other, "Завтрашній", 1)
+        self.ongoing_app = intern(self.other, "Третій день", -2)
+        hired, _ = attach_candidate(self.vacancy, Candidate.objects.create(full_name="Вже працює"))
+        change_stage(hired, Application.Stage.HIRED)
+        attach_candidate(self.vacancy, Candidate.objects.create(full_name="Ще не дзвонили"))
+        self.url = reverse("recruiting:internship_list")
+
+    def names(self, **params):
+        response = self.client.get(self.url, params)
+        return [row["application"].candidate.full_name for row in response.context["rows"]], response
+
+    def test_lists_internships_from_all_vacancies(self):
+        names, response = self.names()
+        self.assertEqual(names, ["Третій день", "Сьогоднішній", "Завтрашній"])  # за першим днем
+        self.assertContains(response, "о 09:00")
+        self.assertContains(response, "сьогодні, 1-й день")
+        self.assertContains(response, "завтра")
+        self.assertContains(response, "3-й день стажування")
+        self.assertNotContains(response, "Вже працює")
+        self.assertNotContains(response, "Ще не дзвонили")
+        self.assertEqual([(k, n) for k, _, n in response.context["filters"]], [("all", 3), ("today", 1), ("upcoming", 1), ("ongoing", 1)])
+
+    def test_filters_and_search(self):
+        self.assertEqual(self.names(when="today")[0], ["Сьогоднішній"])
+        self.assertEqual(self.names(when="upcoming")[0], ["Завтрашній"])
+        self.assertEqual(self.names(when="ongoing")[0], ["Третій день"])
+        self.assertEqual(self.names(q="Пекар")[0], ["Третій день", "Завтрашній"])
+        self.other.recruiter = self.admin
+        self.other.save()
+        self.assertEqual(self.names(mine=1)[0], ["Сьогоднішній"])  # вакансії, де я рекрутер
+
+    def test_menu_counter_and_status_change(self):
+        response = self.client.get(reverse("recruiting:vacancy_list"))
+        self.assertContains(response, 'title="Сьогодні виходять на стажування">1</em>', html=False)
+        page = self.client.get(self.url)
+        self.assertContains(page, "data-stage-change")
+        self.assertContains(page, 'id="stage-dialog"')
+        # Стажування закінчилось — «Вийшов на роботу»: кандидат зникає зі списку, перший день не змінюється.
+        self.client.post(reverse("recruiting:application_stage", args=[self.ongoing_app.pk]), {"stage": "hired", "next": self.url})
+        self.ongoing_app.refresh_from_db()
+        self.assertEqual(self.ongoing_app.started_on, self.today - __import__("datetime").timedelta(days=2))
+        self.assertNotIn("Третій день", self.names()[0])
+
+    def test_view_only_user_sees_list_without_controls(self):
+        from django.contrib.auth.models import Permission
+
+        viewer = get_user_model().objects.create_user("viewer", password="x-12345-word")
+        viewer.user_permissions.add(*Permission.objects.filter(codename__in=["view_vacancy", "view_application"]))
+        self.client.force_login(viewer)
+        page = self.client.get(self.url)
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, "data-stage-change")
+        nobody = get_user_model().objects.create_user("nobody", password="x-12345-word")
+        self.client.force_login(nobody)
+        self.assertEqual(self.client.get(self.url).status_code, 403)

@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% load crm %}
+{% block title %}Стажування — CRM рекрутингу{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Стажування</h1>
+    <p class="page-sub">Кандидати зі статусом «Стажування» з усіх вакансій: коли і о котрій перший день, на яке підприємство, котрий день триває.</p>
+  </div>
+</div>
+
+<div class="filters">
+  {% for value, label, n in filters %}
+    <a class="chip {% if when == value %}active{% endif %}" href="?when={{ value }}{% if request.GET.mine %}&mine=1{% endif %}{% if query %}&q={{ query|urlencode }}{% endif %}">{{ label }} <span class="count">{{ n }}</span></a>
+  {% endfor %}
+  <a class="chip {% if request.GET.mine %}active{% endif %}" href="?when={{ when }}{% if not request.GET.mine %}&mine=1{% endif %}{% if query %}&q={{ query|urlencode }}{% endif %}">Лише мої вакансії</a>
+</div>
+
+<form class="search" method="get">
+  <input type="hidden" name="when" value="{{ when }}">
+  {% if request.GET.mine %}<input type="hidden" name="mine" value="1">{% endif %}
+  <input type="search" name="q" value="{{ query }}" placeholder="Пошук: ім'я, телефон, вакансія або підприємство">
+</form>
+
+<table class="table candidates internship-table">
+  <thead>
+    <tr>
+      <th>Кандидат</th>
+      <th>Контакт</th>
+      <th>Вакансія</th>
+      <th>Перший день</th>
+      <th>Рекрутер</th>
+      <th>Статус</th>
+      <th class="note-col">Примітка</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for row in rows %}
+    {% with a=row.application %}
+    <tr class="internship-{{ row.when_kind }}">
+      <td data-label="Кандидат">
+        <a href="{{ a.get_absolute_url }}"><strong>{{ a.candidate.full_name }}</strong></a>
+        {% if a.candidate.age or a.candidate.district %}<div class="small muted">{% if a.candidate.age %}{{ a.candidate.age }} р.{% endif %}{% if a.candidate.age and a.candidate.district %} · {% endif %}{{ a.candidate.get_district_display|default:"" }}</div>{% endif %}
+      </td>
+      <td class="nowrap" data-label="Контакт">
+        {% if a.candidate.phone %}
+          <a href="tel:{{ a.candidate.phone }}">{{ a.candidate.phone_display }}</a>
+          <a class="viber" href="{{ a.candidate.viber_url }}" title="Відкрити чат з кандидатом у Viber">💬 Viber</a>
+        {% else %}—{% endif %}
+      </td>
+      <td data-label="Вакансія">
+        <a href="{{ a.vacancy.get_absolute_url }}">{{ a.vacancy.title }}</a>
+        <div class="small muted">{% if a.vacancy.company %}{{ a.vacancy.company }}{% else %}підприємство не призначено{% endif %}{% if a.vacancy.workua_street_address %} · {{ a.vacancy.workua_street_address }}{% endif %}</div>
+      </td>
+      <td data-label="Перший день">
+        {% if a.started_on %}<strong>{{ a.started_on|date:"d.m.Y" }}</strong>{% if a.start_time %} о {{ a.start_time|time:"H:i" }}{% endif %}{% endif %}
+        <div><span class="internship-when when-{{ row.when_kind }}">{{ row.when_label }}</span></div>
+      </td>
+      <td class="small" data-label="Рекрутер">{% if a.vacancy.recruiter %}{{ a.vacancy.recruiter.get_full_name|default:a.vacancy.recruiter.username }}{% else %}—{% endif %}</td>
+      <td data-label="Статус">
+        {% if perms.recruiting.change_application %}
+          <form method="post" action="{% url 'recruiting:application_stage' a.pk %}">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <select name="stage" data-stage-change class="stage-select {{ a.stage_info.css }}" aria-label="Статус"
+                    data-candidate="{{ a.candidate.full_name }}" data-current-kind="{{ a.stage_info.kind }}">
+              {% for value, label in stage_choices %}<option value="{{ value }}" data-css="{{ value|stage_css }}" data-kind="{{ value|stage_kind }}" {% if value == a.stage %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+            <noscript><button class="btn">OK</button></noscript>
+          </form>
+        {% else %}<span class="badge {{ a.stage_info.css }}">{{ a.stage_label }}</span>{% endif %}
+      </td>
+      <td class="note-col" data-label="Примітка">
+        {% if perms.recruiting.change_application %}
+          <form method="post" action="{% url 'recruiting:application_note_inline' a.pk %}" data-autosave>
+            {% csrf_token %}
+            <textarea name="note" rows="1" class="note-input" placeholder="—" aria-label="Примітка">{{ a.note }}</textarea>
+            <noscript><button class="btn">Зберегти</button></noscript>
+          </form>
+        {% else %}{{ a.note|default:"—" }}{% endif %}
+      </td>
+    </tr>
+    {% endwith %}
+  {% empty %}
+    <tr><td colspan="7" class="muted">
+      {% if when == 'today' %}Сьогодні ніхто не виходить на стажування.{% elif when == 'upcoming' %}Запланованих стажувань немає.{% elif when == 'ongoing' %}Зараз ніхто не стажується.{% else %}Зараз ніхто не на стажуванні.{% endif %}
+      Кандидат з'являється тут, коли на вакансії йому ставлять статус «Стажування».
+    </td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="muted small">Стажування закінчилося? Змініть статус на «Вийшов на роботу» або «Не підходить» / «Звільнився» — кандидат зникне з цього списку.</p>
+{% if perms.recruiting.change_application %}{% include "recruiting/_stage_dialog.html" %}{% endif %}
+{% endblock %}
