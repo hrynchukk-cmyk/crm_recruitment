@@ -40,6 +40,9 @@
               <label>Перший день (стажування)
                 <input type="date" name="started_{{ p.application.pk }}" form="guarantee-form" value="{{ p.started_on|date:'Y-m-d' }}" required>
               </label>
+              <label>Час
+                <input type="time" name="start_time_{{ p.application.pk }}" form="guarantee-form" value="{{ p.application.start_time|time:'H:i' }}">
+              </label>
               {% if not p.active %}
                 <label>Звільнився
                   <input type="date" name="left_{{ p.application.pk }}" form="guarantee-form" value="{{ p.application.left_on|date:'Y-m-d' }}">

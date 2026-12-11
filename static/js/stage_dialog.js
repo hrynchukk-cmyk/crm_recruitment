@@ -9,8 +9,19 @@
   var dateField = dialog.querySelector("[data-stage-date-field]");
   var date = dialog.querySelector("#stage-dialog-date");
   var target = dialog.querySelector("[data-stage-target]");
+  var startField = dialog.querySelector("[data-stage-start-field]");
+  var startDate = dialog.querySelector("#stage-dialog-start");
+  var startTime = dialog.querySelector("#stage-dialog-start-time");
 
-  // opts: {candidate, stageLabel, stageCss, needDate}. Повертає {comment, interview_at} або null, якщо скасували.
+  function today() {
+    var d = new Date();
+    d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+    return d.toISOString().slice(0, 10);
+  }
+
+  // opts: {candidate, stageLabel, stageCss, needDate, needStart}.
+  // Повертає {comment, interview_at, started_on, start_time} або null, якщо скасували.
+  CRM.today = today;
   CRM.askStageChange = function (opts) {
     return new Promise(function (resolve) {
       dialog.querySelector("[data-stage-candidate]").textContent = opts.candidate || "";
@@ -20,15 +31,27 @@
       date.value = "";
       dateField.hidden = !opts.needDate;
       date.required = !!opts.needDate;
+      // Стажування / вихід на роботу: перший день (за замовчуванням сьогодні) і час.
+      startField.hidden = !opts.needStart;
+      startDate.required = !!opts.needStart;
+      startDate.value = opts.needStart ? today() : "";
+      startTime.value = "";
       dialog.returnValue = "";
       dialog.addEventListener("close", function onClose() {
         dialog.removeEventListener("close", onClose);
         var text = comment.value.trim();
-        if (dialog.returnValue !== "ok" || (opts.needDate && !date.value)) return resolve(null);
-        resolve({ comment: text, interview_at: opts.needDate ? date.value : "" });
+        if (dialog.returnValue !== "ok" || (opts.needDate && !date.value) || (opts.needStart && !startDate.value)) {
+          return resolve(null);
+        }
+        resolve({
+          comment: text,
+          interview_at: opts.needDate ? date.value : "",
+          started_on: opts.needStart ? startDate.value : "",
+          start_time: opts.needStart ? startTime.value : "",
+        });
       });
       dialog.showModal();
-      (opts.needDate ? date : comment).focus();
+      (opts.needDate ? date : opts.needStart ? startTime : comment).focus();
     });
   };
 
@@ -54,6 +77,8 @@
   function submitWith(form, result) {
     if (result.comment) setHidden(form, "comment", result.comment);
     if (result.interview_at) setHidden(form, "interview_at", result.interview_at);
+    if (result.started_on) setHidden(form, "started_on", result.started_on);
+    if (result.start_time) setHidden(form, "start_time", result.start_time);
     form.submit();
   }
 
@@ -67,6 +92,8 @@
         stageLabel: option.textContent,
         stageCss: option.getAttribute("data-css"),
         needDate: select.value === "interview" && !select.getAttribute("data-has-interview"),
+        // Перехід «на підприємство» (стажування чи робота) з іншого етапу — питаємо перший день.
+        needStart: option.getAttribute("data-kind") === "hired" && select.getAttribute("data-current-kind") !== "hired",
       }).then(function (result) {
         if (!result) { select.value = initial; return; }
         submitWith(select.form, result);

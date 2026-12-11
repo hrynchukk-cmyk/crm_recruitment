@@ -24,6 +24,7 @@
       <dt>Розділ</dt><dd>{{ application.get_channel_display }}</dd>
       <dt>Додано</dt><dd>{{ application.applied_at|date:"d.m.Y H:i"|default:"—" }}</dd>
       {% if application.interview_at %}<dt>Співбесіда</dt><dd><strong>{{ application.interview_at|date:"d.m.Y H:i" }}</strong></dd>{% endif %}
+      {% if application.started_on %}<dt>Перший день</dt><dd><strong>{{ application.start_display }}</strong>{% if application.left_on %} · звільнився {{ application.left_on|date:"d.m.Y" }}{% endif %}</dd>{% endif %}
       {% if application.workua_from %}<dt>З Work.ua</dt><dd>{{ application.get_workua_from_display }}</dd>{% endif %}
       {% if candidate.resume_url %}<dt>Резюме</dt><dd><a href="{{ candidate.resume_url }}" target="_blank" rel="noopener">відкрити ↗</a></dd>{% endif %}
       {% if application.workua_has_file %}<dt>Файл резюме</dt><dd><a class="btn small-btn" href="{% url 'recruiting:application_workua_file' application.pk %}" target="_blank" rel="noopener">⬇ Завантажити з Work.ua</a></dd>{% endif %}
@@ -61,11 +62,35 @@
         {% endfor %}
       </div>
 
+      {% if can_edit_start %}
+        <form method="post" action="{% url 'recruiting:application_start' application.pk %}" class="form start-form" id="start">
+          {% csrf_token %}
+          <div class="start-form-row">
+            <label>Перший день (стажування)
+              <input type="date" name="started_on" value="{{ application.started_on|date:'Y-m-d' }}" required>
+            </label>
+            <label>Час <span class="muted small">— за бажанням</span>
+              <input type="time" name="start_time" value="{{ application.start_time|time:'H:i' }}">
+            </label>
+            <button class="btn">Зберегти дату</button>
+          </div>
+          <div class="muted small">З цього дня рахується гарантійний термін.</div>
+        </form>
+      {% endif %}
+
       <form method="post" action="{% url 'recruiting:application_stage' application.pk %}" class="form stage-form">
         {% csrf_token %}
         <div class="field"><label for="{{ stage_form.stage.id_for_label }}">Статус</label>{{ stage_form.stage }}</div>
         <div class="field"><label for="{{ stage_form.interview_at.id_for_label }}">{{ stage_form.interview_at.label }}</label>{{ stage_form.interview_at }}
           <div class="muted small">Для статусу «Запрошено на співбесіду».</div></div>
+        {% if not can_edit_start %}
+        <div class="field start-fields">
+          <div class="start-form-row">
+            <label for="{{ stage_form.started_on.id_for_label }}">{{ stage_form.started_on.label }} {{ stage_form.started_on }}</label>
+            <label for="{{ stage_form.start_time.id_for_label }}">{{ stage_form.start_time.label }} {{ stage_form.start_time }}</label>
+          </div>
+          <div class="muted small">Для «Стажування» чи «Вийшов на роботу». Без дати — сьогодні.</div></div>
+        {% endif %}
         <div class="field"><label for="{{ stage_form.comment.id_for_label }}">Коментар <span class="muted small">— за бажанням</span></label>{{ stage_form.comment }}</div>
         <button class="btn primary">Зберегти</button>
       </form>

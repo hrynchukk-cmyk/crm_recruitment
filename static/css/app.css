@@ -685,3 +685,10 @@ html:not(.js) .js-only { display: none; }
 .board-card-placement .small-bar { flex-basis: 100%; max-width: none; margin: 0 0 2px; }
 .board-card-placement.placement-done { color: #12542c; }
 .board-card-placement.placement-failed { color: #ad2521; }
+.stage-start-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 4px; }
+.board-card-start { color: #0f6b5c; font-weight: 560; }
+.start-form { margin: 14px 0 6px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.start-form-row { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 14px; }
+.form .start-form-row label { display: grid; gap: 4px; margin: 0; }
+.start-form-row input[type=date] { max-width: 180px; }
+.start-form-row input[type=time] { max-width: 130px; }

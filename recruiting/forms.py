@@ -283,9 +283,18 @@ class StageForm(forms.Form):
         widget=forms.DateTimeInput(attrs={"type": "datetime-local"}, format="%Y-%m-%dT%H:%M"),
         input_formats=["%Y-%m-%dT%H:%M"],
     )
+    started_on = forms.DateField(
+        label="Перший день (стажування)",
+        required=False,
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+        input_formats=["%Y-%m-%d"],
+    )
+    start_time = forms.TimeField(
+        label="Час", required=False, widget=forms.TimeInput(attrs={"type": "time"}, format="%H:%M"), input_formats=["%H:%M"]
+    )
     comment = forms.CharField(
         label="Коментар",
-        required=False,  # обов'язковий лише при зміні статусу — перевіряє application_stage
+        required=False,
         widget=forms.Textarea(attrs={"rows": 2, "placeholder": "Коментар: що сказав кандидат, причина відмови тощо"}),
     )
 
@@ -430,3 +439,15 @@ class ReceiptForm(forms.Form):
 
 class GuaranteeForm(forms.Form):
     guarantee_days = forms.IntegerField(label="Гарантійний термін, днів", min_value=1, max_value=365)
+
+
+class StartForm(forms.Form):
+    """Перший день на підприємстві (стажування): дата і, за бажанням, час."""
+
+    started_on = forms.DateField(
+        label="Перший день (стажування)", widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+        input_formats=["%Y-%m-%d"],
+    )
+    start_time = forms.TimeField(
+        label="Час", required=False, widget=forms.TimeInput(attrs={"type": "time"}, format="%H:%M"), input_formats=["%H:%M"]
+    )
