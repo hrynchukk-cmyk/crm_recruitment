@@ -710,3 +710,5 @@ html:not(.js) .js-only { display: none; }
 .placement-card .placement-dates { margin-bottom: 12px; }
 .placement-card h2 { margin-bottom: 2px; }
 .board-card-placement .payment-invoiced { color: #845300; font-weight: 560; }
+.role-superuser { background-color: #1d3f91; color: #fff; }
+.role-none { background-color: var(--surface-2); color: var(--muted); }

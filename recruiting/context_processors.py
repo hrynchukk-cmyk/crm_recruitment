@@ -28,3 +28,15 @@ def nav_counts(request):
         return Application.objects.filter(stage=Application.Stage.INTERNSHIP, started_on=timezone.localdate()).count()
 
     return {"internships_today": SimpleLazyObject(internships_today)}
+
+
+def roles(request):
+    """Роль поточного користувача для меню й шаблонів (адміністратор, фінанси)."""
+    from .roles import is_admin, role_label, sees_finance
+
+    user = getattr(request, "user", None)
+    return {
+        "user_is_admin": SimpleLazyObject(lambda: is_admin(user)),
+        "user_sees_finance": SimpleLazyObject(lambda: sees_finance(user)),
+        "user_role_label": SimpleLazyObject(lambda: role_label(user) if user and user.is_authenticated else ""),
+    }

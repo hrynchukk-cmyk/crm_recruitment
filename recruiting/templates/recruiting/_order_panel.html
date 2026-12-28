@@ -72,7 +72,7 @@
     <button class="btn">Зберегти дати й термін</button>
   </form>
 
-  {% if loose_receipts %}
+  {% if loose_receipts and user_sees_finance %}
     <h3>Квитанції без кандидата</h3>
     <ul class="receipt-list">
       {% for r in loose_receipts %}

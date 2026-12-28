@@ -1,8 +1,18 @@
-{# Оплата за одного працевлаштованого кандидата: рахунок → оплата (квитанції). Потрібні: vacancy, p (Placement), today, back. #}
+{% comment %}
+  Оплата за одного працевлаштованого кандидата: рахунок → оплата (квитанції). Потрібні: vacancy, p (Placement), today, back.
+  Суми, рахунки й квитанції — лише суперкористувачу (user_sees_finance); іншим — стан без сум.
+{% endcomment %}
 <div class="order-check payment-{{ p.payment_state }}{% if p.paid %} ok{% endif %}">
   <span class="order-mark" aria-hidden="true">{% if p.paid %}✓{% elif p.invoiced %}●{% else %}○{% endif %}</span>
-  <span>{{ p.payment_text|capfirst }}{% if p.invoiced and p.application.invoice_note %} <span class="muted small">({{ p.application.invoice_note }})</span>{% endif %}</span>
+  {% if user_sees_finance %}
+    <span>{{ p.payment_text|capfirst }}{% if p.invoiced and p.application.invoice_note %} <span class="muted small">({{ p.application.invoice_note }})</span>{% endif %}</span>
+  {% else %}
+    <span>{{ p.payment_status_text|capfirst }}</span>
+  {% endif %}
 </div>
+{% if not user_sees_finance %}
+  <p class="muted small">Суми, квитанції й рахунки веде суперкористувач.</p>
+{% else %}
 
 {% if not p.paid %}
   <details class="invoice-edit"{% if not p.invoiced %} open{% endif %}>
@@ -61,3 +71,4 @@
     <button class="btn primary">Додати квитанцію</button>
   </form>
 </details>
+{% endif %}
