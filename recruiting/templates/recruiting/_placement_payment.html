@@ -1,0 +1,63 @@
+{# Оплата за одного працевлаштованого кандидата: рахунок → оплата (квитанції). Потрібні: vacancy, p (Placement), today, back. #}
+<div class="order-check payment-{{ p.payment_state }}{% if p.paid %} ok{% endif %}">
+  <span class="order-mark" aria-hidden="true">{% if p.paid %}✓{% elif p.invoiced %}●{% else %}○{% endif %}</span>
+  <span>{{ p.payment_text|capfirst }}{% if p.invoiced and p.application.invoice_note %} <span class="muted small">({{ p.application.invoice_note }})</span>{% endif %}</span>
+</div>
+
+{% if not p.paid %}
+  <details class="invoice-edit"{% if not p.invoiced %} open{% endif %}>
+    <summary>{% if p.invoiced %}Змінити дані рахунку{% else %}Рахунок виставлено?{% endif %}</summary>
+    <form method="post" action="{% url 'recruiting:application_invoice' p.application.pk %}" class="form">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{{ back }}">
+      <div class="receipt-row">
+        <div class="field"><label for="invoice-date-{{ p.application.pk }}">Дата рахунку</label>
+          <input type="date" id="invoice-date-{{ p.application.pk }}" name="invoice_sent_on" value="{% if p.invoiced %}{{ p.application.invoice_sent_on|date:'Y-m-d' }}{% else %}{{ today|date:'Y-m-d' }}{% endif %}" required></div>
+        <div class="field"><label for="invoice-amount-{{ p.application.pk }}">Сума, грн</label>
+          <input type="number" id="invoice-amount-{{ p.application.pk }}" name="invoice_amount" min="0" step="0.01" value="{{ p.application.invoice_amount|default_if_none:''|stringformat:'s' }}" placeholder="необов'язково"></div>
+      </div>
+      <div class="field"><label for="invoice-note-{{ p.application.pk }}">Номер / примітка</label>
+        <input type="text" id="invoice-note-{{ p.application.pk }}" name="invoice_note" maxlength="255" value="{{ p.application.invoice_note }}" placeholder="необов'язково, напр. рахунок №12"></div>
+      <div class="actions">
+        <button class="btn primary">{% if p.invoiced %}Зберегти{% else %}Рахунок виставлено — чекаємо оплату{% endif %}</button>
+        {% if p.invoiced %}<button class="link danger-link" name="clear" value="1" formnovalidate>прибрати позначку</button>{% endif %}
+      </div>
+    </form>
+  </details>
+{% endif %}
+
+{% if p.receipts %}
+  <ul class="receipt-list">
+    {% for r in p.receipts %}
+      <li>
+        <a href="{% url 'recruiting:vacancy_receipt_file' vacancy.pk r.pk %}" target="_blank" rel="noopener">📄 {{ r.file_name }}</a>
+        <span class="muted small">{{ r.paid_on|date:"d.m.Y" }}{% if r.amount %} · {{ r.amount|floatformat:"-2" }} грн{% endif %}{% if r.note %} · {{ r.note }}{% endif %}</span>
+        <form method="post" action="{% url 'recruiting:vacancy_receipt_delete' vacancy.pk r.pk %}" class="inline"
+              data-confirm="Видалити квитанцію «{{ r.file_name }}»?">
+          {% csrf_token %}<input type="hidden" name="next" value="{{ back }}"><button class="link danger-link">видалити</button>
+        </form>
+      </li>
+    {% endfor %}
+  </ul>
+{% endif %}
+<details class="receipt-add">
+  <summary>+ Додати квитанцію про оплату</summary>
+  <form method="post" action="{% url 'recruiting:vacancy_receipt_upload' vacancy.pk %}" enctype="multipart/form-data" class="form" data-busy="Завантажую…">
+    {% csrf_token %}
+    <input type="hidden" name="application" value="{{ p.application.pk }}">
+    <input type="hidden" name="next" value="{{ back }}">
+    <div class="field">
+      <label for="receipt-file-{{ p.application.pk }}">Квитанція (PDF або фото)</label>
+      <input type="file" id="receipt-file-{{ p.application.pk }}" name="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,application/pdf,image/*" required>
+    </div>
+    <div class="receipt-row">
+      <div class="field"><label for="receipt-date-{{ p.application.pk }}">Дата оплати</label>
+        <input type="date" id="receipt-date-{{ p.application.pk }}" name="paid_on" value="{{ today|date:'Y-m-d' }}" required></div>
+      <div class="field"><label for="receipt-amount-{{ p.application.pk }}">Сума, грн</label>
+        <input type="number" id="receipt-amount-{{ p.application.pk }}" name="amount" min="0" step="0.01" value="{{ p.application.invoice_amount|default_if_none:''|stringformat:'s' }}" placeholder="необов'язково"></div>
+    </div>
+    <div class="field"><label for="receipt-note-{{ p.application.pk }}">Примітка</label>
+      <input type="text" id="receipt-note-{{ p.application.pk }}" name="note" maxlength="255" value="{{ p.application.invoice_note }}" placeholder="необов'язково"></div>
+    <button class="btn primary">Додати квитанцію</button>
+  </form>
+</details>

@@ -96,6 +96,21 @@
       </form>
     </div>
 
+    {% if placement %}
+    <div class="card placement-card placement-{{ placement.state }}" id="payment">
+      <h2>Оплата і гарантійний термін</h2>
+      <p class="muted small">Підприємство платить за кожного працевлаштованого окремо. Видно лише адміністратору.</p>
+      <div class="placement-dates">
+        <div class="order-progress" role="img" aria-label="{{ placement.guarantee_text }}"><span style="width: {{ placement.progress }}%"></span></div>
+        <div class="small">Гарантійний термін: {{ placement.guarantee_text }} · з {{ placement.started_on|date:"d.m.Y" }}</div>
+        <div><span class="badge placement-badge">{% if placement.done %}✓ {% endif %}{{ placement.label }}</span></div>
+      </div>
+      <div class="placement-pay">
+        {% with vacancy=application.vacancy p=placement %}{% include "recruiting/_placement_payment.html" with back=placement_back %}{% endwith %}
+      </div>
+    </div>
+    {% endif %}
+
     <div class="card">
       <h2>Запис в історію</h2>
       <form method="post" action="{% url 'recruiting:application_note' application.pk %}">

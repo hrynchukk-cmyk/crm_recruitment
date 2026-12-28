@@ -433,6 +433,12 @@ class Application(models.Model):
         "звільнився", null=True, blank=True,
         help_text="Ставиться сама, коли працівника переводять із «Стажування» / «Вийшов на роботу» в інший статус.",
     )
+    invoice_sent_on = models.DateField(
+        "рахунок виставлено", null=True, blank=True,
+        help_text="Коли підприємству виставили рахунок за цього кандидата (далі — чекаємо оплату).",
+    )
+    invoice_amount = models.DecimalField("сума рахунку, грн", max_digits=10, decimal_places=2, null=True, blank=True)
+    invoice_note = models.CharField("рахунок: номер / примітка", max_length=255, blank=True)
     placement_completed_on = models.DateField(
         "виконано по кандидату", null=True, blank=True,
         help_text="Оплачено і гарантійний термін відпрацьовано — за цього працівника замовлення виконано.",

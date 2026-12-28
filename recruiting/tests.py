@@ -1789,7 +1789,7 @@ class OrderTrackingTests(BaseTestCase):
         (vacancy, order), = listing.context["order_rows"]
         self.assertEqual((vacancy, order.state, order.summary), (self.vacancy, "guarantee", "виконано по 0 з 1"))
         self.assertContains(listing, "Стажування")
-        self.assertContains(listing, "очікує оплати")
+        self.assertContains(listing, "рахунок ще не виставлено")
         page = self.client.get(self.vacancy.get_absolute_url(), {"view": "board"})
         self.assertContains(page, 'id="order"')
         self.assertContains(page, f'<input type="hidden" name="application" value="{self.ivan.pk}">', html=False)
@@ -2023,3 +2023,102 @@ class InternshipListTests(BaseTestCase):
         nobody = get_user_model().objects.create_user("nobody", password="x-12345-word")
         self.client.force_login(nobody)
         self.assertEqual(self.client.get(self.url).status_code, 403)
+
+
+
+class InvoiceTests(BaseTestCase):
+    """Оплата по кандидату: «рахунок виставлено — чекаємо оплату» → квитанція; і поки вакансія ще відкрита."""
+
+    PDF = b"%PDF-1.4\n% receipt\n"
+
+    def setUp(self):
+        from datetime import timedelta
+        from django.utils import timezone
+
+        self.today = timezone.localdate()
+        self.ago = lambda n: self.today - timedelta(days=n)
+        self.vacancy.headcount = 3  # потрібно троє — вакансія лишається відкритою
+        self.vacancy.save()
+        self.ostap, _ = attach_candidate(self.vacancy, Candidate.objects.create(full_name="Остап", phone="0685752155"))
+        change_stage(self.ostap, Application.Stage.INTERNSHIP)
+        self.client.force_login(self.admin)
+        self.url = reverse("recruiting:application_invoice", args=[self.ostap.pk])
+
+    def placement(self):
+        from .orders import placement_map
+
+        self.vacancy.refresh_from_db()
+        return placement_map(self.vacancy)[self.ostap.pk]
+
+    def test_payment_block_while_vacancy_is_still_open(self):
+        self.assertEqual(self.vacancy.status, "open")
+        page = self.client.get(self.ostap.get_absolute_url())
+        self.assertContains(page, 'id="payment"')
+        self.assertContains(page, "Рахунок ще не виставлено")
+        self.assertContains(page, "Рахунок виставлено — чекаємо оплату")
+        vacancy_page = self.client.get(self.vacancy.get_absolute_url())
+        self.assertContains(vacancy_page, 'id="order"')
+        self.assertEqual(vacancy_page.context["order"].state, "searching")
+        self.assertContains(vacancy_page, "на підприємстві 1 з 3")
+
+    def test_mark_invoice_sent(self):
+        response = self.client.post(self.url, {
+            "invoice_sent_on": self.today.isoformat(), "invoice_amount": "12 000", "invoice_note": "№7",
+            "next": self.ostap.get_absolute_url()}, follow=True)
+        self.assertContains(response, "рахунок виставлено")
+        self.ostap.refresh_from_db()
+        self.assertEqual((self.ostap.invoice_sent_on, str(self.ostap.invoice_amount), self.ostap.invoice_note),
+                         (self.today, "12000.00", "№7"))
+        placement = self.placement()
+        self.assertEqual(placement.payment_state, "invoiced")
+        self.assertIn("чекаємо оплату", placement.payment_text)
+        self.assertTrue(self.ostap.events.filter(kind="note", text__startswith="Рахунок виставлено").exists())
+        board = self.client.get(self.vacancy.get_absolute_url(), {"view": "board"})
+        self.assertContains(board, "рахунок виставлено")
+        # Прибрати позначку
+        self.client.post(self.url, {"clear": "1"})
+        self.ostap.refresh_from_db()
+        self.assertIsNone(self.ostap.invoice_sent_on)
+        self.assertEqual(self.placement().payment_state, "none")
+
+    def test_receipt_after_invoice_completes_candidate_on_open_vacancy(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        self.client.post(self.url, {"invoice_sent_on": self.today.isoformat()})
+        Application.objects.filter(pk=self.ostap.pk).update(started_on=self.ago(30))
+        response = self.client.post(reverse("recruiting:vacancy_receipt_upload", args=[self.vacancy.pk]), {
+            "application": self.ostap.pk, "file": SimpleUploadedFile("r.pdf", self.PDF), "paid_on": self.today.isoformat(),
+            "next": self.ostap.get_absolute_url() + "#payment"})
+        self.assertEqual(response["Location"], self.ostap.get_absolute_url() + "#payment")  # повернулись на картку
+        self.ostap.refresh_from_db()
+        self.assertEqual(self.ostap.placement_completed_on, self.today)  # по Остапу виконано, хоча вакансія відкрита
+        self.assertEqual(self.placement().payment_state, "paid")
+        self.vacancy.refresh_from_db()
+        self.assertEqual(self.vacancy.status, "open")
+
+    def test_refresh_marks_candidates_on_open_vacancies(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from .orders import refresh_orders
+
+        self.client.post(reverse("recruiting:vacancy_receipt_upload", args=[self.vacancy.pk]), {
+            "application": self.ostap.pk, "file": SimpleUploadedFile("r.pdf", self.PDF), "paid_on": self.today.isoformat()})
+        self.ostap.refresh_from_db()
+        self.assertIsNone(self.ostap.placement_completed_on)  # ще не відпрацював
+        Application.objects.filter(pk=self.ostap.pk).update(started_on=self.ago(31))
+        refresh_orders()
+        self.ostap.refresh_from_db()
+        self.assertEqual(self.ostap.placement_completed_on, self.today)
+
+    def test_validation_and_permissions(self):
+        self.client.post(self.url, {"invoice_sent_on": "", "invoice_amount": "5"})
+        self.client.post(self.url, {"invoice_sent_on": self.today.isoformat(), "invoice_amount": "багато"})
+        self.ostap.refresh_from_db()
+        self.assertIsNone(self.ostap.invoice_sent_on)
+        not_placed, _ = attach_candidate(self.vacancy, Candidate.objects.create(full_name="Ще не вийшов"))
+        self.assertEqual(self.client.post(reverse("recruiting:application_invoice", args=[not_placed.pk]),
+                                          {"invoice_sent_on": self.today.isoformat()}).status_code, 404)
+        self.client.force_login(self.user)
+        self.assertEqual(self.client.post(self.url, {"invoice_sent_on": self.today.isoformat()}).status_code, 403)
+        page = self.client.get(self.ostap.get_absolute_url())
+        self.assertNotContains(page, 'id="payment"')
+        self.assertNotContains(self.client.get(self.vacancy.get_absolute_url()), 'id="order"')

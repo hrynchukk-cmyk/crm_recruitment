@@ -37,6 +37,7 @@ urlpatterns = [
     path("applications/<int:pk>/", views.application_detail, name="application_detail"),
     path("applications/<int:pk>/stage/", views.application_stage, name="application_stage"),
     path("applications/<int:pk>/start/", views.application_start, name="application_start"),
+    path("applications/<int:pk>/invoice/", views.application_invoice, name="application_invoice"),
     path("applications/<int:pk>/note/", views.application_note, name="application_note"),
     path("applications/<int:pk>/note-inline/", views.application_note_inline, name="application_note_inline"),
     path("applications/<int:pk>/channel/", views.application_channel, name="application_channel"),

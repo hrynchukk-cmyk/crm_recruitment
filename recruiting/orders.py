@@ -26,6 +26,12 @@ def hired_keys() -> list[str]:
     return keys_of_kind("hired")
 
 
+def format_uah(amount) -> str:
+    """12000 → «12 000», 1250.5 → «1 250,50» — як пишуть суми в гривнях."""
+    text = f"{amount:,.2f}".replace(",", " ").replace(".", ",")
+    return text[:-3] if text.endswith(",00") else text
+
+
 def _days(n: int) -> str:
     return f"{n} {uk_plural(n, 'день', 'дні', 'днів')}"
 
@@ -79,6 +85,17 @@ class Placement:
         return self.receipts_count > 0
 
     @property
+    def invoiced(self) -> bool:
+        return bool(self.application.invoice_sent_on)
+
+    @property
+    def payment_state(self) -> str:
+        """none — рахунок ще не виставлено; invoiced — виставлено, чекаємо оплату; paid — є квитанція."""
+        if self.paid:
+            return "paid"
+        return "invoiced" if self.invoiced else "none"
+
+    @property
     def done(self) -> bool:
         return bool(self.application.placement_completed_on) or (self.paid and self.served)
 
@@ -122,9 +139,13 @@ class Placement:
 
     @property
     def payment_text(self) -> str:
-        if not self.paid:
-            return "очікує оплати"
-        return f"оплачено {self.paid_on:%d.%m.%Y}" if self.paid_on else "оплачено"
+        if self.paid:
+            return f"оплачено {self.paid_on:%d.%m.%Y}" if self.paid_on else "оплачено"
+        if self.invoiced:
+            amount = self.application.invoice_amount
+            money = f" на {format_uah(amount)} грн" if amount else ""
+            return f"рахунок виставлено {self.application.invoice_sent_on:%d.%m.%Y}{money} — чекаємо оплату"
+        return "рахунок ще не виставлено"
 
 
 @dataclass
@@ -160,9 +181,16 @@ class OrderStatus:
         return max(self.needed - self.done_count - self.active_count, 0)
 
     @property
+    def searching(self) -> bool:
+        """Вакансія ще відкрита: на підприємстві менше людей, ніж потрібно (кандидатів ведемо вже зараз)."""
+        return self.vacancy.status in (Vacancy.Status.OPEN, Vacancy.Status.PAUSED)
+
+    @property
     def state(self) -> str:
         if self.vacancy.status == Vacancy.Status.COMPLETED or self.done:
             return "done"
+        if self.searching:
+            return "searching"
         if self.missing:
             return "needs_replacement"
         if any(p.state == "waiting_payment" for p in self.placements):
@@ -173,6 +201,7 @@ class OrderStatus:
     def label(self) -> str:
         return {
             "done": "Замовлення виконано",
+            "searching": "Пошук триває",
             "needs_replacement": "Потрібна заміна",
             "waiting_payment": "Чекаємо оплату",
             "guarantee": "Гарантійний термін триває",
@@ -180,6 +209,9 @@ class OrderStatus:
 
     @property
     def summary(self) -> str:
+        if self.searching:
+            on_site = self.done_count + self.active_count
+            return f"на підприємстві {on_site} з {self.needed}, виконано по {self.done_count}"
         return f"виконано по {self.done_count} з {self.needed}"
 
 
@@ -224,16 +256,22 @@ def mark_found_if_filled(vacancy: Vacancy) -> bool:
     return False
 
 
-def complete_if_done(vacancy: Vacancy) -> bool:
-    """Позначає виконаних кандидатів (оплачено + відпрацював); вакансія «Виконано», коли їх стільки, скільки потрібно."""
-    if vacancy.status != Vacancy.Status.FOUND:
-        return False
+def mark_done_placements(vacancy: Vacancy) -> OrderStatus:
+    """По кожному кандидату: оплачено і відпрацював термін → «виконано» (і поки вакансія ще відкрита)."""
     today = timezone.localdate()
     status = order_status(vacancy)
     for p in status.placements:
         if not p.application.placement_completed_on and p.paid and p.served:
             p.application.placement_completed_on = today
             p.application.save(update_fields=["placement_completed_on", "updated_at"])
+    return status
+
+
+def complete_if_done(vacancy: Vacancy) -> bool:
+    """Позначає виконаних кандидатів; вакансія «Виконано», коли їх стільки, скільки потрібно."""
+    status = mark_done_placements(vacancy)
+    if vacancy.status != Vacancy.Status.FOUND:
+        return False
     if status.done:
         vacancy.status = Vacancy.Status.COMPLETED
         vacancy.save()
@@ -242,5 +280,9 @@ def complete_if_done(vacancy: Vacancy) -> bool:
 
 
 def refresh_orders() -> int:
-    """Оновлює всі знайдені вакансії: виконані кандидати й вакансії (сторінки та фоновий процес worker)."""
-    return sum(complete_if_done(v) for v in Vacancy.objects.filter(status=Vacancy.Status.FOUND))
+    """Оновлює виконаних кандидатів і вакансії (сторінки та фоновий процес worker). Повертає, скільки вакансій виконано."""
+    pending = Vacancy.objects.filter(
+        applications__started_on__isnull=False, applications__placement_completed_on__isnull=True
+    )
+    vacancies = (Vacancy.objects.filter(status=Vacancy.Status.FOUND) | pending).distinct()
+    return sum(complete_if_done(v) for v in vacancies)
