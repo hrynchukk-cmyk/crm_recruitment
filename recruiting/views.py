@@ -44,6 +44,7 @@ from .models import (
 from .roles import is_admin, role_label
 from .orders import (
     complete_if_done,
+    mark_done_placements,
     mark_found_if_filled,
     order_status,
     placement_map,
@@ -247,19 +248,40 @@ def vacancy_form(request, pk=None):
 
 
 def _order_context(request, vacancy) -> dict:
-    """Блок «Замовлення» (працівник, гарантійний термін, оплата) — для адміністратора на етапі після пошуку."""
-    if not (vacancy.is_order_stage and is_admin(request.user)):
+    """Блок «Замовлення» (працівники, гарантійний термін, рахунки й оплата) — для адміністратора.
+
+    З'являється, щойно хтось із кандидатів вакансії на підприємстві (стажування чи робота), навіть поки вакансія
+    ще відкрита: підприємство платить за кожного окремо.
+    """
+    if not is_admin(request.user):
         return {}
     complete_if_done(vacancy)
     order = order_status(vacancy)
+    if not (vacancy.is_order_stage or order.placements):
+        return {}
     receipts = list(vacancy.receipts.defer("data"))
     for placement in order.placements:  # у кожного кандидата — свої квитанції
         placement.receipts = [r for r in receipts if r.application_id == placement.application.pk]
     return {
         "order": order,
+        "order_back": vacancy.get_absolute_url() + "#order",
         "loose_receipts": [r for r in receipts if r.application_id is None],
         "today": timezone.localdate(),
     }
+
+
+def _placement_context(request, application) -> dict:
+    """Картка кандидата: його гарантійний термін і оплата — для адміністратора, щойно він на підприємстві."""
+    if not (is_admin(request.user) and application.started_on):
+        return {}
+    vacancy = application.vacancy
+    mark_done_placements(vacancy)
+    placement = placement_map(vacancy).get(application.pk)
+    if placement is None:
+        return {}
+    placement.receipts = list(application.receipts.defer("data"))
+    return {"placement": placement, "today": timezone.localdate(),
+            "placement_back": application.get_absolute_url() + "#payment"}
 
 
 @login_required
@@ -456,6 +478,7 @@ def application_detail(request, pk):
             "application": application,
             "candidate": application.candidate,
             "events": application.events.select_related("author"),
+            **_placement_context(request, application),
             "can_edit_start": request.user.has_perm("recruiting.change_application")
             and (application.started_on is not None or application.stage in keys_of_kind("hired")),
             "stage_form": StageForm(
@@ -944,7 +967,7 @@ def vacancy_receipt_upload(request, pk):
         for errors in form.errors.values():
             for error in errors:
                 messages.error(request, error)
-    return redirect(vacancy.get_absolute_url() + "#order")
+    return redirect(_safe_next(request, vacancy.get_absolute_url() + "#order"))
 
 
 @admin_required
@@ -969,7 +992,7 @@ def vacancy_receipt_delete(request, pk, receipt_pk):
     receipt = get_object_or_404(PaymentReceipt.objects.defer("data"), pk=receipt_pk, vacancy_id=pk)
     receipt.delete()
     messages.success(request, f"Квитанцію «{receipt.file_name}» видалено.")
-    return redirect(reverse("recruiting:vacancy_detail", args=[pk]) + "#order")
+    return redirect(_safe_next(request, reverse("recruiting:vacancy_detail", args=[pk]) + "#order"))
 
 
 @admin_required
@@ -1097,3 +1120,43 @@ def internship_list(request):
             "stage_choices": [(s.key, s.label) for s in known_stages],
         },
     )
+
+
+
+@admin_required
+@require_POST
+def application_invoice(request, pk):
+    """Рахунок за працевлаштованого кандидата виставлено → чекаємо оплату (або прибрати цю позначку)."""
+    from datetime import date
+    from decimal import Decimal, InvalidOperation
+
+    application = get_object_or_404(Application.objects.select_related("candidate", "vacancy"), pk=pk, started_on__isnull=False)
+    back = _safe_next(request, application.get_absolute_url() + "#payment")
+    if request.POST.get("clear"):
+        application.invoice_sent_on, application.invoice_amount, application.invoice_note = None, None, ""
+        application.save(update_fields=["invoice_sent_on", "invoice_amount", "invoice_note", "updated_at"])
+        messages.success(request, f"{application.candidate}: позначку «рахунок виставлено» прибрано.")
+        return redirect(back)
+    try:
+        sent_on = date.fromisoformat(request.POST.get("invoice_sent_on", ""))
+    except ValueError:
+        messages.error(request, "Вкажіть дату рахунку.")
+        return redirect(back)
+    raw_amount = (request.POST.get("invoice_amount") or "").replace(" ", "").replace(",", ".")
+    try:
+        amount = Decimal(raw_amount) if raw_amount else None
+    except InvalidOperation:
+        messages.error(request, "Сума — число, напр. 12000.")
+        return redirect(back)
+    if amount is not None and (amount < 0 or amount >= Decimal("100000000")):
+        messages.error(request, "Сума — число, напр. 12000.")
+        return redirect(back)
+    note = (request.POST.get("invoice_note") or "").strip()[:255]
+    application.invoice_sent_on, application.invoice_amount, application.invoice_note = sent_on, amount, note
+    application.save(update_fields=["invoice_sent_on", "invoice_amount", "invoice_note", "updated_at"])
+    from .orders import format_uah
+
+    details = f"{sent_on:%d.%m.%Y}" + (f" на {format_uah(amount)} грн" if amount is not None else "") + (f" ({note})" if note else "")
+    add_note(application, f"Рахунок виставлено {details} — чекаємо оплату.", request.user)
+    messages.success(request, f"{application.candidate}: рахунок виставлено {details} — чекаємо оплату.")
+    return redirect(back)

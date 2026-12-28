@@ -50,7 +50,7 @@
           <div class="board-card-placement placement-{{ a.placement.state }}" title="{{ a.placement.label }}">
             <div class="order-progress small-bar"><span style="width: {{ a.placement.progress }}%"></span></div>
             <span>{% if a.placement.done %}✓ виконано{% elif a.placement.failed %}пішов на {{ a.placement.worked_days }}-й день{% elif a.placement.served %}відпрацював термін{% else %}{{ a.placement.worked_days }}/{{ a.placement.guarantee_days }} дн.{% endif %}</span>
-            <span>{% if a.placement.paid %}· оплачено{% else %}· без оплати{% endif %}</span>
+            <span class="payment-{{ a.placement.payment_state }}">{% if a.placement.paid %}· оплачено{% elif a.placement.invoiced %}· рахунок виставлено{% else %}· без рахунку{% endif %}</span>
           </div>
         {% endif %}
         {% if a.note %}<div class="board-card-note">{{ a.note }}</div>{% endif %}

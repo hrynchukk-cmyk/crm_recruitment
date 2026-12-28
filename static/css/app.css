@@ -701,3 +701,12 @@ html:not(.js) .js-only { display: none; }
 .internship-when.when-today { background: #dff3f0; color: #0f6b5c; }
 .internship-when.when-upcoming { background: var(--primary-50); color: var(--primary); }
 .internship-table tr.internship-today td { background: #f4fbf9; }
+
+/* ---------- Рахунок → оплата по кандидату ---------- */
+.order-check.payment-invoiced { color: #845300; }
+.order-check.payment-invoiced .order-mark { color: var(--warning); }
+.invoice-edit { margin: 4px 0 10px; }
+.invoice-edit summary { cursor: pointer; color: var(--primary); font-weight: 560; margin-bottom: 8px; }
+.placement-card .placement-dates { margin-bottom: 12px; }
+.placement-card h2 { margin-bottom: 2px; }
+.board-card-placement .payment-invoiced { color: #845300; font-weight: 560; }
