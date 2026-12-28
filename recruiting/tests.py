@@ -35,7 +35,7 @@ from .models import (
 )
 from .importer import import_csv, map_status
 from .services import attach_candidate, change_stage
-from .roles import ADMIN, RECRUITER, RECRUITER_GROUP, role_of, set_role
+from .roles import ADMIN, ADMIN_GROUP, RECRUITER, RECRUITER_GROUP, SUPERUSER, role_of, set_role
 
 
 class FakeClient:
@@ -919,7 +919,7 @@ class RolesTests(BaseTestCase):
         self.assertNotIn("change_company", codes)
         self.assertNotIn("add_company", codes)
         self.assertEqual(role_of(self.user), RECRUITER)
-        self.assertEqual(role_of(self.admin), ADMIN)
+        self.assertEqual(role_of(self.admin), SUPERUSER)  # суперкористувач Django — роль «Суперкористувач»
 
     def test_recruiter_full_access_to_dashboard_and_vacancies(self):
         self.client.force_login(self.user)
@@ -2122,3 +2122,136 @@ class InvoiceTests(BaseTestCase):
         page = self.client.get(self.ostap.get_absolute_url())
         self.assertNotContains(page, 'id="payment"')
         self.assertNotContains(self.client.get(self.vacancy.get_absolute_url()), 'id="order"')
+
+
+class SuperuserRoleTests(BaseTestCase):
+    """Суми рахунків і оплат, квитанції, «Перенесення даних» — лише суперкористувач; адміністратор — без фінансів."""
+
+    PDF = b"%PDF-1.4\\n% receipt\\n"
+
+    def setUp(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from django.utils import timezone
+
+        self.today = timezone.localdate()
+        self.manager = get_user_model().objects.create_user("manager", password="pass-12345-word")
+        set_role(self.manager, ADMIN)
+        self.vacancy.headcount = 3
+        self.vacancy.save()
+        self.ostap, _ = attach_candidate(self.vacancy, Candidate.objects.create(full_name="Остап"))
+        change_stage(self.ostap, Application.Stage.INTERNSHIP)
+        self.client.force_login(self.admin)  # суперкористувач
+        self.client.post(reverse("recruiting:application_invoice", args=[self.ostap.pk]), {
+            "invoice_sent_on": self.today.isoformat(), "invoice_amount": "98765", "invoice_note": "рахунок №77"})
+        self.client.post(reverse("recruiting:vacancy_receipt_upload", args=[self.vacancy.pk]), {
+            "application": self.ostap.pk, "file": SimpleUploadedFile("kvyt.pdf", self.PDF),
+            "paid_on": self.today.isoformat(), "amount": "98765"})
+        self.receipt = PaymentReceipt.objects.get()
+
+    def test_superuser_sees_amounts(self):
+        page = self.client.get(self.ostap.get_absolute_url())
+        self.assertContains(page, "kvyt.pdf")
+        self.assertContains(page, "98765")
+        self.assertContains(self.client.get(reverse("recruiting:team_list")), reverse("recruiting:data_transfer"))
+
+    def login_manager(self):
+        self.client.cookies.clear()  # окремий браузер: без повідомлень, що лишилися від суперкористувача
+        self.client.force_login(self.manager)
+
+    def test_admin_sees_status_without_amounts(self):
+        self.login_manager()
+        for url in (self.ostap.get_absolute_url(), self.vacancy.get_absolute_url(), self.vacancy.get_absolute_url() + "?view=board"):
+            with self.subTest(url=url):
+                page = self.client.get(url)
+                self.assertEqual(page.status_code, 200)
+                self.assertNotContains(page, "98765")
+                self.assertNotContains(page, "98 765")
+                self.assertNotContains(page, "№77")
+                self.assertNotContains(page, "kvyt.pdf")
+                self.assertNotContains(page, "receipt-file-")  # жодних форм квитанцій
+        page = self.client.get(self.ostap.get_absolute_url())
+        self.assertContains(page, f"Оплачено {self.today:%d.%m.%Y}")
+        self.assertContains(page, "Суми, квитанції й рахунки веде суперкористувач")
+        # В історії кандидата — без суми й номера.
+        self.assertTrue(self.ostap.events.filter(text__startswith="Рахунок виставлено").exists())
+        self.assertFalse(self.ostap.events.filter(text__contains="98").exists())
+
+    def test_finance_actions_are_superuser_only(self):
+        self.client.force_login(self.manager)
+        file_url = reverse("recruiting:vacancy_receipt_file", args=[self.vacancy.pk, self.receipt.pk])
+        self.assertEqual(self.client.get(file_url).status_code, 403)
+        for url in (reverse("recruiting:application_invoice", args=[self.ostap.pk]),
+                    reverse("recruiting:vacancy_receipt_upload", args=[self.vacancy.pk]),
+                    reverse("recruiting:vacancy_receipt_delete", args=[self.vacancy.pk, self.receipt.pk]),
+                    reverse("recruiting:data_transfer"), reverse("recruiting:data_transfer_export")):
+            with self.subTest(url=url):
+                method = self.client.get if url.endswith(("transfer/", "export/")) else self.client.post
+                self.assertEqual(method(url).status_code, 403)
+        self.assertTrue(PaymentReceipt.objects.exists())
+        self.assertNotContains(self.client.get(reverse("recruiting:team_list")), reverse("recruiting:data_transfer"))
+
+    def test_admin_keeps_everything_else(self):
+        self.client.force_login(self.manager)
+        self.assertEqual(self.client.get(reverse("recruiting:team_list")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("recruiting:company_create")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("recruiting:board_settings", args=[self.vacancy.pk])).status_code, 200)
+        self.client.post(reverse("recruiting:vacancy_guarantee", args=[self.vacancy.pk]), {"guarantee_days": 45})
+        self.vacancy.refresh_from_db()
+        self.assertEqual(self.vacancy.guarantee_days, 45)
+        page = self.client.get(self.vacancy.get_absolute_url())
+        self.assertContains(page, 'id="order"')  # етап після найму — без сум
+
+    def test_admin_cannot_touch_superuser(self):
+        self.client.force_login(self.manager)
+        self.assertEqual(self.client.get(reverse("recruiting:team_user_edit", args=[self.admin.pk])).status_code, 403)
+        listing = self.client.get(reverse("recruiting:team_list"))
+        self.assertContains(listing, "змінює лише суперкористувач")
+        form = self.client.get(reverse("recruiting:team_user_create")).context["form"]
+        self.assertNotIn(SUPERUSER, [v for v, _ in form.fields["role"].choices])
+        response = self.client.post(reverse("recruiting:team_user_edit", args=[self.user.pk]),
+                                    {"username": "recruiter", "role": SUPERUSER, "is_active": "on"})
+        self.assertEqual(response.status_code, 200)  # форма з помилкою: такої ролі немає
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.is_superuser)
+
+    def test_superuser_grants_roles(self):
+        url = reverse("recruiting:team_user_edit", args=[self.manager.pk])
+        self.client.post(url, {"username": "manager", "role": SUPERUSER, "is_active": "on"})
+        self.manager.refresh_from_db()
+        self.assertEqual(role_of(self.manager), SUPERUSER)
+        self.client.post(url, {"username": "manager", "role": ADMIN, "is_active": "on"})
+        self.manager.refresh_from_db()
+        self.assertEqual((role_of(self.manager), self.manager.is_superuser, self.manager.is_staff), (ADMIN, False, True))
+
+    def test_admin_group_permissions_and_django_admin(self):
+        from django.contrib.auth.models import Group
+
+        codes = set(Group.objects.get(name=ADMIN_GROUP).permissions.values_list("codename", flat=True))
+        self.assertTrue({"change_company", "delete_vacancy", "change_application"} <= codes)
+        self.assertNotIn("view_paymentreceipt", codes)
+        self.client.force_login(self.manager)
+        change = self.client.get(f"/admin/recruiting/application/{self.ostap.pk}/change/")
+        self.assertEqual(change.status_code, 200)
+        self.assertNotContains(change, "invoice_amount")
+        self.assertEqual(self.client.get("/admin/recruiting/paymentreceipt/").status_code, 403)
+        self.assertEqual(self.client.get("/admin/auth/user/").status_code, 403)  # не може зробити себе суперкористувачем
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get(f"/admin/recruiting/application/{self.ostap.pk}/change/"), "invoice_amount")
+
+    def test_migration_keeps_main_account_and_demotes_others(self):
+        import importlib
+
+        from django.apps import apps as django_apps
+
+        migration = importlib.import_module("recruiting.migrations.0015_superuser_role")
+        other = get_user_model().objects.create_superuser("second", password="x-12345-word")
+        # Головного «admin» немає — нікого не чіпаємо, щоб не залишитися без доступу.
+        migration.forwards(django_apps, None)
+        other.refresh_from_db()
+        self.assertTrue(other.is_superuser)
+        main = get_user_model().objects.create_superuser("admin", password="x-12345-word")
+        migration.forwards(django_apps, None)
+        other.refresh_from_db()
+        main.refresh_from_db()
+        self.assertTrue(main.is_superuser)
+        self.assertEqual((other.is_superuser, other.is_staff, role_of(other)), (False, True, ADMIN))

@@ -76,6 +76,7 @@ TEMPLATES = [
                 "django.contrib.messages.context_processors.messages",
                 "recruiting.context_processors.workua",
                 "recruiting.context_processors.nav_counts",
+                "recruiting.context_processors.roles",
             ],
         },
     },

@@ -41,7 +41,7 @@ from .models import (
     workua_expiring_q,
     workua_inactive_q,
 )
-from .roles import is_admin, role_label
+from .roles import is_admin, role_label, role_of, sees_finance
 from .orders import (
     complete_if_done,
     mark_done_placements,
@@ -680,7 +680,7 @@ def candidate_edit(request, pk):
 
 
 def admin_required(view):
-    """Лише для адміністраторів CRM (суперкористувачів)."""
+    """Лише для адміністраторів і суперкористувача."""
 
     @login_required
     def wrapper(request, *args, **kwargs):
@@ -692,16 +692,35 @@ def admin_required(view):
     return wrapper
 
 
+def finance_required(view):
+    """Суми рахунків і оплат, квитанції, «Перенесення даних» — лише суперкористувач."""
+
+    @login_required
+    def wrapper(request, *args, **kwargs):
+        if not sees_finance(request.user):
+            raise PermissionDenied("Рахунки й оплати бачить лише суперкористувач.")
+        return view(request, *args, **kwargs)
+
+    wrapper.__name__ = view.__name__
+    return wrapper
+
+
 @admin_required
 def team_list(request):
     users = get_user_model().objects.order_by("-is_active", "-is_superuser", "first_name", "username").prefetch_related("groups")
-    rows = [{"user": u, "role": role_label(u)} for u in users]
+    me_finance = sees_finance(request.user)
+    rows = [
+        {"user": u, "role": role_label(u), "role_key": role_of(u), "can_edit": me_finance or not u.is_superuser}
+        for u in users
+    ]
     return render(request, "recruiting/team_list.html", {"rows": rows})
 
 
 @admin_required
 def team_user_form(request, pk=None):
     target = get_object_or_404(get_user_model(), pk=pk) if pk else None
+    if target is not None and target.is_superuser and not sees_finance(request.user):
+        raise PermissionDenied("Суперкористувача може змінювати лише суперкористувач.")
     form = TeamUserForm(request.POST or None, instance=target, acting_user=request.user)
     if request.method == "POST" and form.is_valid():
         user = form.save()
@@ -712,7 +731,7 @@ def team_user_form(request, pk=None):
     return render(request, "recruiting/team_form.html", {"form": form, "target": target})
 
 
-@admin_required
+@finance_required
 def data_transfer(request):
     """Перенесення всіх даних між копіями CRM (з комп'ютера в хмару) файлом — без прямого доступу до бази."""
     form = TransferImportForm(request.POST or None, request.FILES or None)
@@ -740,7 +759,7 @@ def data_transfer(request):
     return render(request, "recruiting/data_transfer.html", {"form": form, "counts": current_counts()})
 
 
-@admin_required
+@finance_required
 def data_transfer_export(request):
     response = HttpResponse(export_data(), content_type="application/json; charset=utf-8")
     filename = f"crm-data-{timezone.localdate():%Y-%m-%d}.json"
@@ -934,7 +953,7 @@ def board_template_delete(request, pk):
 # --------------------------------------------------------------------------- замовлення (етап після пошуку)
 
 
-@admin_required
+@finance_required
 @require_POST
 def vacancy_receipt_upload(request, pk):
     """Квитанція про оплату за конкретного кандидата. Оплачено і відпрацював термін — по ньому виконано."""
@@ -970,7 +989,7 @@ def vacancy_receipt_upload(request, pk):
     return redirect(_safe_next(request, vacancy.get_absolute_url() + "#order"))
 
 
-@admin_required
+@finance_required
 def vacancy_receipt_file(request, pk, receipt_pk):
     receipt = get_object_or_404(PaymentReceipt, pk=receipt_pk, vacancy_id=pk)
     response = HttpResponse(bytes(receipt.data), content_type=receipt.content_type)
@@ -986,7 +1005,7 @@ def vacancy_receipt_file(request, pk, receipt_pk):
     return response
 
 
-@admin_required
+@finance_required
 @require_POST
 def vacancy_receipt_delete(request, pk, receipt_pk):
     receipt = get_object_or_404(PaymentReceipt.objects.defer("data"), pk=receipt_pk, vacancy_id=pk)
@@ -1123,7 +1142,7 @@ def internship_list(request):
 
 
 
-@admin_required
+@finance_required
 @require_POST
 def application_invoice(request, pk):
     """Рахунок за працевлаштованого кандидата виставлено → чекаємо оплату (або прибрати цю позначку)."""
@@ -1157,6 +1176,6 @@ def application_invoice(request, pk):
     from .orders import format_uah
 
     details = f"{sent_on:%d.%m.%Y}" + (f" на {format_uah(amount)} грн" if amount is not None else "") + (f" ({note})" if note else "")
-    add_note(application, f"Рахунок виставлено {details} — чекаємо оплату.", request.user)
+    add_note(application, f"Рахунок виставлено {sent_on:%d.%m.%Y} — чекаємо оплату.", request.user)  # без суми: історію бачать усі
     messages.success(request, f"{application.candidate}: рахунок виставлено {details} — чекаємо оплату.")
     return redirect(back)

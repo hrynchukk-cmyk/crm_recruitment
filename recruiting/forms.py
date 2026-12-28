@@ -6,7 +6,7 @@ from django.core.validators import URLValidator, validate_email
 from django.utils import timezone
 
 from .models import Application, Candidate, Company, CustomStage, Vacancy, parse_workua_link
-from .roles import ADMIN, RECRUITER, ROLE_CHOICES, active_admins_count, role_of, set_role
+from .roles import RECRUITER, ROLE_CHOICES, SUPERUSER, active_superusers_count, role_of, sees_finance, set_role
 
 
 class VacancyForm(forms.ModelForm):
@@ -321,7 +321,7 @@ class TeamUserForm(forms.ModelForm):
         initial=RECRUITER,
         widget=forms.RadioSelect,
         help_text="Рекрутер: дашборд і вакансії повністю, підприємства — лише перегляд, без «Адмінки». "
-        "Адміністратор: усе.",
+        "Адміністратор: усе, крім сум рахунків і оплат. Суперкористувач: усе, зокрема фінанси.",
     )
     is_active = forms.BooleanField(label="Доступ до CRM увімкнено", required=False, initial=True)
     password1 = forms.CharField(label="Пароль", required=False, strip=False,
@@ -348,6 +348,9 @@ class TeamUserForm(forms.ModelForm):
             self.fields["password1"].label = "Новий пароль"
             self.fields["password1"].help_text = "Залиште порожнім, щоб не змінювати."
             self.fields["password2"].label = "Новий пароль ще раз"
+        if not sees_finance(acting_user):
+            # Суперкористувача (фінанси) призначає лише суперкористувач.
+            self.fields["role"].choices = [(v, l) for v, l in ROLE_CHOICES if v != SUPERUSER]
         self.order_fields(["first_name", "last_name", "username", "email", "role", "is_active", "password1", "password2"])
 
     def clean(self):
@@ -363,11 +366,11 @@ class TeamUserForm(forms.ModelForm):
                     self.add_error("password1", exc)
         role, active = cleaned.get("role"), cleaned.get("is_active")
         if not self.is_new:
-            if self.instance == self.acting_user and (role != ADMIN or not active):
-                raise forms.ValidationError("Не можна забрати права адміністратора чи вимкнути доступ самому собі.")
-            was_active_admin = self.instance.is_superuser and self.instance.is_active
-            if was_active_admin and (role != ADMIN or not active) and active_admins_count() <= 1:
-                raise forms.ValidationError("Це останній адміністратор — спершу призначте іншого.")
+            if self.instance == self.acting_user and (role != role_of(self.instance) or not active):
+                raise forms.ValidationError("Не можна змінити свою роль чи вимкнути доступ самому собі.")
+            was_active_superuser = self.instance.is_superuser and self.instance.is_active
+            if was_active_superuser and (role != SUPERUSER or not active) and active_superusers_count() <= 1:
+                raise forms.ValidationError("Це останній суперкористувач — спершу призначте іншого.")
         return cleaned
 
     def save(self, commit=True):

@@ -99,7 +99,7 @@
     {% if placement %}
     <div class="card placement-card placement-{{ placement.state }}" id="payment">
       <h2>Оплата і гарантійний термін</h2>
-      <p class="muted small">Підприємство платить за кожного працевлаштованого окремо. Видно лише адміністратору.</p>
+      <p class="muted small">Підприємство платить за кожного працевлаштованого окремо. Блок бачать адміністратори, а суми й квитанції — лише суперкористувач.</p>
       <div class="placement-dates">
         <div class="order-progress" role="img" aria-label="{{ placement.guarantee_text }}"><span style="width: {{ placement.progress }}%"></span></div>
         <div class="small">Гарантійний термін: {{ placement.guarantee_text }} · з {{ placement.started_on|date:"d.m.Y" }}</div>

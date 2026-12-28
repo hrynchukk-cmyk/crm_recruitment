@@ -138,6 +138,15 @@ class Placement:
         return f"{self.worked_days} з {self.guarantee_days} днів, залишилось {_days(self.days_left)}"
 
     @property
+    def payment_status_text(self) -> str:
+        """Стан оплати без сум і приміток — для тих, хто не бачить фінансів (адміністратори)."""
+        if self.paid:
+            return f"оплачено {self.paid_on:%d.%m.%Y}" if self.paid_on else "оплачено"
+        if self.invoiced:
+            return f"рахунок виставлено {self.application.invoice_sent_on:%d.%m.%Y} — чекаємо оплату"
+        return "рахунок ще не виставлено"
+
+    @property
     def payment_text(self) -> str:
         if self.paid:
             return f"оплачено {self.paid_on:%d.%m.%Y}" if self.paid_on else "оплачено"

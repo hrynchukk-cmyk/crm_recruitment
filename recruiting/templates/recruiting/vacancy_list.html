@@ -79,7 +79,7 @@
             <span class="badge {{ p.application.stage_info.css }}">{{ p.application.stage_label }}</span>
             <span class="order-progress small-bar inline-bar" role="img" aria-label="{{ p.guarantee_text }}"><span style="width: {{ p.progress }}%"></span></span>
             <span class="small">{% if p.done %}✓ виконано{% elif p.failed %}пішов на {{ p.worked_days }}-й день{% elif p.served %}відпрацював термін{% else %}{{ p.worked_days }}/{{ p.guarantee_days }} дн.{% endif %}</span>
-            <span class="small {% if p.paid %}loc-ok{% else %}warn-text{% endif %}">{{ p.payment_text }}</span>
+            <span class="small {% if p.paid %}loc-ok{% else %}warn-text{% endif %}">{% if user_sees_finance %}{{ p.payment_text }}{% else %}{{ p.payment_status_text }}{% endif %}</span>
           </div>
         {% empty %}<span class="warn-text">нікого немає на підприємстві</span>{% endfor %}
       </td>

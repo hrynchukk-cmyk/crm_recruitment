@@ -40,6 +40,9 @@ class ApplicationEventInline(admin.TabularInline):
     can_delete = False
 
 
+FINANCE_FIELDS = ("invoice_amount", "invoice_note")
+
+
 @admin.register(Application)
 class ApplicationAdmin(admin.ModelAdmin):
     list_display = ["candidate", "vacancy", "stage", "source", "applied_at"]
@@ -47,6 +50,11 @@ class ApplicationAdmin(admin.ModelAdmin):
     search_fields = ["candidate__full_name", "candidate__phone", "vacancy__title"]
     autocomplete_fields = ["candidate", "vacancy"]
     inlines = [ApplicationEventInline]
+
+    def get_exclude(self, request, obj=None):
+        # Суми й номери рахунків бачить лише суперкористувач.
+        excluded = list(super().get_exclude(request, obj) or [])
+        return excluded if request.user.is_superuser else excluded + list(FINANCE_FIELDS)
 
 
 @admin.register(WorkUaSyncState)
@@ -71,6 +79,12 @@ class BoardTemplateAdmin(admin.ModelAdmin):
 
 @admin.register(PaymentReceipt)
 class PaymentReceiptAdmin(admin.ModelAdmin):
+    def has_module_permission(self, request):  # квитанції — лише суперкористувач
+        return request.user.is_active and request.user.is_superuser
+
+    def has_view_permission(self, request, obj=None):
+        return self.has_module_permission(request)
+
     list_display = ["file_name", "vacancy", "paid_on", "amount", "uploaded_by", "uploaded_at"]
     exclude = ["data"]  # сам файл відкривається з блоку «Замовлення» на сторінці вакансії
     readonly_fields = ["file_name", "content_type", "size", "uploaded_by", "uploaded_at"]
